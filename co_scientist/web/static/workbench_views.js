@@ -221,7 +221,16 @@ if (dataElement) {
         for (const button of $$("[data-filter]")) {
             const active = button.dataset.filter === "all"; button.classList.toggle("is-active", active); button.setAttribute("aria-pressed", String(active));
         }
+        updateResearchObjective($(`[data-arena-domain="${state.domain}"]`));
         updateTable(); selectHypothesis(state.selected); switchView("tournament");
+    }
+
+    function updateResearchObjective(root) {
+        const objective = root.querySelector(".tournament-intro p");
+        if (objective) {
+            objective.textContent = snapshot().goal || snapshot().title;
+            objective.title = objective.textContent;
+        }
     }
 
     function updateLive(root) {
@@ -270,14 +279,19 @@ if (dataElement) {
         updateLive(root) { renderTable(root); renderLineage(root); renderReport(root); updateLive(root); },
         refresh() {
             const root = $(`[data-arena-domain="${state.domain}"]`);
-            renderTable(root); renderLineage(root); renderReport(root);
+            renderTable(root); renderLineage(root); renderReport(root); updateResearchObjective(root);
             if (snapshot().mode === "live") updateLive($(`[data-rail-domain="${state.domain}"]`));
             selectHypothesis(state.selected);
         },
         installLive(snapshotData) {
             snapshots.live = snapshotData;
             const arena = $("[data-arena-domain='agent_rl']").cloneNode(true);
-            arena.dataset.arenaDomain = "live"; arena.hidden = true; $(".arena-canvas").append(arena);
+            arena.dataset.arenaDomain = "live"; arena.hidden = true;
+            const iteration = arena.querySelector(".iteration-badge");
+            if (iteration) iteration.hidden = true;
+            const caption = arena.querySelector(".table-caption");
+            if (caption) caption.innerHTML = "<span>Database-backed session</span><span>Scores reflect persisted research artifacts</span>";
+            $(".arena-canvas").append(arena);
             const rail = document.createElement("div"); rail.className = "rail-snapshot";
             rail.dataset.railDomain = "live"; rail.hidden = true;
             const brief = document.createElement("p"); brief.className = "brief-title"; rail.append(brief);
