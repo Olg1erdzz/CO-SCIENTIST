@@ -9,6 +9,7 @@ data/
 # Secrets
 .env
 .env.local
+deploy/
 
 # Local config override (user-specific provider + model + budget choices).
 # Tracked example lives in config/default.toml.

@@ -17,7 +17,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from .config import load_config
+from .config import PROJECT_ROOT, load_config
 from .logging import get_logger, setup_logging
 from .storage import db as db_mod
 
@@ -37,8 +37,17 @@ log = get_logger("cli")
 
 def _common_setup(config_file: Path | None = None, verbose: bool = False) -> tuple:
     setup_logging("DEBUG" if verbose else "INFO")
-    cfg = load_config(config_file)
+    cfg = load_config(config_file or _default_config_path())
     return cfg, log
+
+
+def _default_config_path() -> Path | None:
+    """Resolve an explicit deployment config, including for pip-installed CLIs."""
+    configured = os.environ.get("CO_SCIENTIST_CONFIG")
+    if configured:
+        return Path(configured)
+    bundled = PROJECT_ROOT / "co-scientist.toml"
+    return bundled if bundled.is_file() else None
 
 
 @app.callback()
@@ -515,7 +524,13 @@ def serve(
 
     from .web.app import create_app
 
-    uvicorn.run(create_app(cfg), host=host, port=port, log_level="info")
+    uvicorn.run(
+        create_app(cfg),
+        host=host,
+        port=port,
+        log_level="info",
+        forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"),
+    )
 
 
 @app.command()

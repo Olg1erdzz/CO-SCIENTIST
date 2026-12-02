@@ -1,0 +1,12 @@
+services:
+  co-scientist:
+    environment:
+      FORWARDED_ALLOW_IPS: "*"
+    networks:
+      - default
+      - web
+
+networks:
+  web:
+    external: true
+    name: co-scientist-web

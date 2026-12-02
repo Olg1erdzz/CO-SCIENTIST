@@ -218,6 +218,12 @@ def adapt_event(event: Event) -> list[dict[str, Any]]:
         ]
     if name == "session_done":
         return [_envelope(event, "agent_status", {"agent": "supervisor", "status": "complete", **payload}, 0)]
+    if name == "session_failed":
+        message = payload.get("error", "Research execution failed")
+        return [
+            _envelope(event, "agent_status", {"agent": "supervisor", "status": "error", **payload}, 0),
+            _log(event, "supervisor", f"Research failed: {message}", 1),
+        ]
     return [_log(event, "supervisor", f"{name}: {json.dumps(payload, ensure_ascii=False, default=str)}", 0)]
 
 

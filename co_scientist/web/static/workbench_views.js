@@ -238,7 +238,9 @@ if (dataElement) {
         root.querySelector(".brief-title").textContent = current.title;
         root.querySelector(".brief-title").title = current.title;
         root.querySelector(".metric-weights").replaceChildren();
-        root.querySelector(".agent-matrix").innerHTML = (current.agents || []).map((agent) => `<li><span class="agent-state state-${agent.status}" aria-hidden="true"></span><span class="agent-name">${esc(agent.name)}</span><span class="agent-metric">${agent.task_count} tasks</span></li>`).join("");
+        const agents = current.agents || [];
+        root.querySelector(".agent-matrix").closest(".rail-section").querySelector(".section-code").textContent = `${String(agents.length).padStart(2, "0")} UNITS`;
+        root.querySelector(".agent-matrix").innerHTML = agents.map((agent) => `<li><span class="agent-state state-${agent.status}" aria-hidden="true"></span><span class="agent-name">${esc(agent.name)}</span><span class="agent-metric">${agent.task_count} tasks</span></li>`).join("");
         root.querySelector(".iteration-timeline").innerHTML = `<li><span class="iteration-node"></span><span class="iteration-name">LIVE</span><span class="iteration-stats">${current.hypotheses.length} ideas</span><span class="iteration-note">Database-backed session</span></li>`;
     }
 
@@ -292,13 +294,17 @@ if (dataElement) {
             const caption = arena.querySelector(".table-caption");
             if (caption) caption.innerHTML = "<span>Database-backed session</span><span>Scores reflect persisted research artifacts</span>";
             $(".arena-canvas").append(arena);
-            const rail = document.createElement("div"); rail.className = "rail-snapshot";
+            const rail = $("[data-rail-domain='agent_rl']").cloneNode(true);
             rail.dataset.railDomain = "live"; rail.hidden = true;
-            const brief = document.createElement("p"); brief.className = "brief-title"; rail.append(brief);
-            for (const className of ["metric-weights", "agent-matrix", "iteration-timeline"]) {
-                const element = document.createElement(className === "metric-weights" ? "dl" : className === "agent-matrix" ? "ul" : "ol");
-                element.className = className; rail.append(element);
+            for (const id of rail.querySelectorAll("[id]")) {
+                id.id = id.id.replace("agent_rl", "live");
             }
+            for (const section of rail.querySelectorAll(".rail-section[aria-labelledby]")) {
+                section.setAttribute("aria-labelledby", section.getAttribute("aria-labelledby").replace("agent_rl", "live"));
+            }
+            rail.querySelector(".brief-section .section-code").textContent = "LIVE";
+            rail.querySelector(".agent-matrix").setAttribute("aria-label", "Live agent snapshot");
+            rail.querySelector(".iteration-section .section-code").textContent = "LIVE";
             $("#rail-content").append(rail);
             const option = document.createElement("option"); option.value = "live"; option.textContent = "Live research session";
             $("#domain-select").append(option); updateLive(rail);

@@ -85,7 +85,119 @@ co-scientist serve --host 127.0.0.1 --port 7878
 
 并加载真实快照、刷新会话列表和订阅 SSE。
 
-### 5. 监测研究
+### 5. Docker 部署
+
+镜像使用 Python 3.12，SQLite 数据持久化在 `./data`，容器监听 `7878`。
+`deploy/` 和 `data/` 均已加入 `.gitignore`：前者保存机器专属配置和密钥，后者保存
+SQLite、研究 artifacts 和向量索引。`deploy/co-scientist.toml` 是必需的；
+`deploy/llm.env` 可选，但未配置密钥时只能浏览工作台，启动真实研究会返回认证错误。
+
+```bash
+mkdir -p deploy data
+cat > deploy/llm.env <<'EOF'
+OPENAI_API_KEY=你的-OpenAI-compatible-API-key
+EOF
+```
+
+再创建 `deploy/co-scientist.toml`，按需修改 endpoint 和模型：
+
+```toml
+[storage]
+data_dir = "/app/data"
+
+[llm]
+provider = "openai_compatible"
+
+[llm.openai]
+base_url = "https://newapi.520837.xyz/v1"
+
+[models]
+parse_goal = "glm-5.3"
+generation = "glm-5.3"
+reflection = "glm-5.3"
+evolution = "glm-5.3"
+ranking_pairwise = "glm-5.3"
+ranking_debate = "glm-5.3"
+ranking_priority = "glm-5.3"
+metareview_feedback = "glm-5.3"
+metareview_final = "glm-5.3"
+classifier = "glm-5.3"
+judge = "glm-5.3"
+experimentation = "glm-5.3"
+
+[embeddings]
+provider = "hash"
+```
+
+首次部署直接克隆仓库；部署配置不会随 `git pull` 被覆盖：
+
+```bash
+git clone -b main https://github.com/Olg1erdzz/CO-SCIENTIST.git AI4S
+cd AI4S
+# 创建上述 deploy/co-scientist.toml 和 deploy/llm.env
+docker compose up -d --build
+docker compose exec co-scientist co-scientist init
+# 配置有效密钥后运行；缺少密钥时该检查按预期返回非零。
+docker compose exec co-scientist co-scientist doctor
+```
+
+后续源码更新使用 fast-forward pull，然后重建镜像：
+
+```bash
+git pull --ff-only
+docker compose up -d --build
+```
+
+查看状态和日志：
+
+```bash
+docker compose ps
+docker compose logs -f --tail 100
+```
+
+默认只绑定到服务器回环地址，访问 `http://127.0.0.1:7878/`；远程访问请通过
+SSH 端口转发或 HTTPS 反向代理，不要把无认证的 API 直接暴露到公网。
+不要从多个进程同时操作同一份 SQLite 数据库。
+
+需要接入现有 Caddy 网络时，先创建网络并显式叠加配置：
+
+```bash
+docker network create co-scientist-web  # 已存在则跳过
+docker compose -f compose.yaml -f compose.caddy.yaml up -d --build
+```
+
+容器镜像不包含宿主机的 `claude` / `codex` CLI 登录态，因此部署配置应使用
+`openrouter`、`openai`、`openai_compatible` 等 API provider，而不是
+`claude_cli` / `codex_cli`。同理，`ollama` 的 `localhost` 指向容器自身，
+连接宿主机 Ollama 时需要额外配置可达地址。
+
+使用原 NBU Provider 时，将 `deploy/co-scientist.toml` 中的 `[llm]` 设置为
+`provider = "nbu"`，并在 `[models]` 配置 NBU 实际支持的模型。新建本地
+`deploy/nbu.compose.yaml`，把 pi 的 Provider 配置**只读挂载**进容器，不复制密钥：
+
+```yaml
+services:
+  co-scientist:
+    environment:
+      PI_MODELS_CONFIG: /run/pi-models/models.json
+    volumes:
+      - ~/.pi/agent/models.json:/run/pi-models/models.json:ro
+```
+
+```bash
+docker compose -f compose.yaml -f deploy/nbu.compose.yaml up -d --build
+```
+
+NBU 使用校园网私网地址时，宿主机和 Docker 网络必须能够访问该地址；本测试在
+校园网内通过只读挂载运行了真实 `deepseek-v4-flash` 会话。会话完成目标解析、
+假设生成、Reflection、Tournament 入池和实验设计，并生成报告。模型产物质量仍需
+检查：该最小测试中一条假设为 `placeholder`，报告也明确标注证据不足，不能把
+`status=done` 当成研究结论有效。
+
+可用 `n_initial=2`、`wall_clock_seconds=300`、`budget_usd=1` 做最小真实测试，
+这会实际调用模型；确认无需继续运行后执行 `docker compose down`。
+
+### 6. 监测研究
 
 | 区域 | 内容 |
 |---|---|

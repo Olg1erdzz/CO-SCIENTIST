@@ -214,7 +214,11 @@
             if (data.type === "raw_log") appendLog(payload.agent || "supervisor", payload.message || "event", data.ts);
             else if (data.type === "agent_status") {
                 setAgent(payload.agent, payload.status); appendLog(payload.agent, `status → ${payload.status}`, data.ts);
-                if (payload.agent === "supervisor" && payload.status === "complete") closeSSE();
+                if (payload.agent === "supervisor" && ["complete", "error"].includes(payload.status)) {
+                    closeSSE();
+                    if (payload.status === "error") setConnection("RESEARCH FAILED", "error");
+                    loadLiveSnapshot();
+                }
             } else if (data.type === "hypothesis_created") {
                 appendLog("generation", `${payload.hypothesis_ids?.length || 1} hypothesis artifact(s) created`, data.ts); loadLiveSnapshot();
             } else if (data.type === "matchup_result") {

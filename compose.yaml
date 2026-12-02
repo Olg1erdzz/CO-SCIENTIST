@@ -1,0 +1,38 @@
+services:
+  co-scientist:
+    build: .
+    image: co-scientist:local
+    container_name: co-scientist
+    restart: unless-stopped
+    command:
+      - --config
+      - /app/deploy/co-scientist.toml
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "7878"
+    environment:
+      # The app trusts proxy headers only when deployed behind a known proxy.
+      FORWARDED_ALLOW_IPS: "127.0.0.1"
+      CO_SCIENTIST_CONFIG: /app/deploy/co-scientist.toml
+    env_file:
+      - path: ./deploy/llm.env
+        required: false
+    volumes:
+      - ./data:/app/data
+      # Machine-specific model settings and llm.env stay outside Git.
+      - ./deploy:/app/deploy:ro
+    ports:
+      - "127.0.0.1:7878:7878"
+    # Direct HTTP works without an external network. To attach Caddy, use an
+    # override file that adds the external `co-scientist-web` network.
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7878/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+

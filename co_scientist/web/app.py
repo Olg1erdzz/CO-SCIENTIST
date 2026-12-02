@@ -137,13 +137,40 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     n_initial=payload.n_initial, wall_clock_seconds=wall_clock,
                     workflow_mode=payload.workflow_mode, session_id=prepared.id,
                 )
-            except Exception:
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
                 log.exception("background_run_failed", session_id=prepared.id)
+                # Persist the terminal state instead of leaving the UI stuck at running.
+                error_conn = await db_mod.connect(sup_cfg)
+                try:
+                    await sess_repo.set_status(error_conn, prepared.id, "failed")
+                    await events_repo.emit(
+                        error_conn,
+                        session_id=prepared.id,
+                        task_id=None,
+                        agent="supervisor",
+                        event="session_failed",
+                        payload={"error": f"{type(exc).__name__}: {exc}"[:2000]},
+                    )
+                    await GLOBAL_BUS.publish(
+                        prepared.id,
+                        "session_failed",
+                        {"error": f"{type(exc).__name__}: {exc}"[:2000]},
+                    )
+                finally:
+                    await error_conn.close()
 
-        task = asyncio.create_task(_run())
-        app.state.background_runs[prepared.id] = task
-        task.add_done_callback(lambda _: app.state.background_runs.pop(prepared.id, None))
-        return prepared.id
+        return _start_background_run(prepared.id, _run)
+
+    def _start_background_run(session_id: str, coro_factory) -> str:
+        existing = app.state.background_runs.get(session_id)
+        if existing is not None and not existing.done():
+            return session_id
+        task = asyncio.create_task(coro_factory())
+        app.state.background_runs[session_id] = task
+        task.add_done_callback(lambda _: app.state.background_runs.pop(session_id, None))
+        return session_id
 
     @app.post("/api/sessions", status_code=201)
     async def api_create_session(payload: NewSessionRequest) -> JSONResponse:
@@ -339,13 +366,41 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/api/sessions/{session_id}/resume")
     async def api_resume(session_id: str) -> JSONResponse:
+        from ..agents.supervisor import Supervisor
+
         conn = await db_mod.connect(cfg)
         try:
+            session = await sess_repo.fetch(conn, session_id)
+            if session is None:
+                raise HTTPException(status_code=404, detail="session not found")
             await sess_repo.set_status(conn, session_id, "running")
-            await GLOBAL_BUS.publish(session_id, "session_resumed", {})
-            return JSONResponse({"ok": True})
         finally:
             await conn.close()
+
+        async def _resume() -> None:
+            try:
+                await Supervisor(cfg).run_session("", resume_session_id=session_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.exception("background_resume_failed", session_id=session_id)
+                error_conn = await db_mod.connect(cfg)
+                try:
+                    await sess_repo.set_status(error_conn, session_id, "failed")
+                    error = f"{type(exc).__name__}: {exc}"[:2000]
+                    await events_repo.emit(
+                        error_conn, session_id=session_id, task_id=None,
+                        agent="supervisor", event="session_failed", payload={"error": error},
+                    )
+                    await GLOBAL_BUS.publish(session_id, "session_failed", {"error": error})
+                finally:
+                    await error_conn.close()
+
+        existing = app.state.background_runs.get(session_id)
+        started = existing is None or existing.done()
+        _start_background_run(session_id, _resume)
+        await GLOBAL_BUS.publish(session_id, "session_resumed", {})
+        return JSONResponse({"ok": True, "worker_started": started})
 
     @app.post("/api/sessions/{session_id}/abort")
     async def api_abort(session_id: str) -> JSONResponse:
