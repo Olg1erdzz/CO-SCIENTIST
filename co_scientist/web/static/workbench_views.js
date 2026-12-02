@@ -237,7 +237,7 @@ if (dataElement) {
         const current = snapshot();
         root.querySelector(".brief-title").textContent = current.title;
         root.querySelector(".brief-title").title = current.title;
-        root.querySelector(".metric-weights").replaceChildren();
+        root.querySelector(".metric-weights").innerHTML = Object.entries(current.weights || {}).map(([metric, weight]) => `<div><dt>${esc(metric)}</dt><dd>${Number(weight).toFixed(2)}</dd></div>`).join("");
         const agents = current.agents || [];
         root.querySelector(".agent-matrix").closest(".rail-section").querySelector(".section-code").textContent = `${String(agents.length).padStart(2, "0")} UNITS`;
         root.querySelector(".agent-matrix").innerHTML = agents.map((agent) => `<li><span class="agent-state state-${agent.status}" aria-hidden="true"></span><span class="agent-name">${esc(agent.name)}</span><span class="agent-metric">${agent.task_count} tasks</span></li>`).join("");

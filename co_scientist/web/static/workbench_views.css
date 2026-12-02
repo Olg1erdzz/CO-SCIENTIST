@@ -85,22 +85,6 @@ tr:focus-visible {
     -webkit-line-clamp: 4;
 }
 
-[data-rail-domain="live"].rail-snapshot {
-    display: block;
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-}
-
-[data-rail-domain="live"] .brief-title {
-    box-sizing: border-box;
-    width: 100%;
-    max-width: 100%;
-    padding: 20px 16px;
-    border-bottom: 1px solid var(--border-hairline);
-    font-size: 16px;
-}
-
 .metric-weights {
     display: grid;
     gap: 7px;

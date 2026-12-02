@@ -145,10 +145,25 @@ async def session_snapshot(cfg: Any, session_id: str) -> dict[str, Any] | None:
             "goal": session.research_plan.objective,
             "status": session.status, "mode": "live", "references": references,
             "hypotheses": items, "agents": agents,
-            "report": session.final_overview, "weights": {},
+            "report": session.final_overview,
+            "weights": _mean_scores(items),
         }
     finally:
         await conn.close()
+
+
+def _mean_scores(items: list[dict[str, Any]]) -> dict[str, float]:
+    """Mean reflection scores per attribute across scored hypotheses (0..1).
+
+    Live sessions have no configured metric weights, so the brief shows the
+    observed score distribution instead of an invented constant. Unscored
+    hypotheses are serialized as 0 and excluded.
+    """
+    means: dict[str, float] = {}
+    for label, key in (("NOVELTY", "novelty"), ("GROUNDING", "grounding"), ("FEASIBILITY", "feasibility")):
+        values = [item[key] for item in items if item[key]]
+        means[label] = round(sum(values) / len(values) / 100, 2) if values else 0.0
+    return means
 
 
 def overview_markdown(cfg: Any, session: Any) -> str | None:
