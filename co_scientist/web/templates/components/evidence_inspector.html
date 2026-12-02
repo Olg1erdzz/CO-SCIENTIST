@@ -1,0 +1,35 @@
+<aside class="evidence-inspector" aria-labelledby="inspector-title">
+    <div class="inspector-heading">
+        <div><span class="section-index">03</span><h1 id="inspector-title">Evidence &amp; Critique</h1></div>
+        <span class="micro-label">INSPECTOR</span>
+    </div>
+    <div class="inspector-scroll panel-scroll">
+        <div class="inspector-selection">
+            <div class="selection-meta"><span class="selection-id" id="selected-id">H-04</span><span class="selection-elo"><strong id="selected-elo">1684</strong> ELO</span><span class="state-label state-evolved" id="selected-state">evolved</span></div>
+            <h2 class="selection-title" id="selected-title">过程验证约束下的失败轨迹课程</h2>
+            <p class="selection-summary" id="selected-summary"></p>
+            <dl class="selection-scores"><div><dt>NOVELTY</dt><dd id="selected-novelty">94</dd></div><div><dt>GROUNDING</dt><dd id="selected-grounding">91</dd></div><div><dt>FEASIBILITY</dt><dd id="selected-feasibility">88</dd></div></dl>
+        </div>
+        <div class="inspector-tabs" role="tablist" aria-label="Hypothesis details">
+            <button type="button" role="tab" id="reflection-tab" class="inspector-tab is-active" data-inspector-tab="reflection" aria-controls="reflection-panel" aria-selected="true">Reflection</button>
+            <button type="button" role="tab" id="matchups-tab" class="inspector-tab" data-inspector-tab="matchups" aria-controls="matchups-panel" aria-selected="false">Matchups</button>
+            <button type="button" role="tab" id="citations-tab" class="inspector-tab" data-inspector-tab="citations" aria-controls="citations-panel" aria-selected="false">Citations</button>
+        </div>
+        <section class="inspector-panel" id="reflection-panel" role="tabpanel" aria-labelledby="reflection-tab" data-inspector-panel="reflection">
+            <section class="critique-section"><h3>Core Mechanism</h3><p id="reflection-mechanism"></p></section>
+            <section class="critique-section"><h3>Strengths</h3><ul class="critique-list strengths-list" id="reflection-strengths"></ul></section>
+            <section class="critique-section critique-risks"><h3>Critical Flaws / Risks</h3><ul class="critique-list" id="reflection-flaws"></ul></section>
+            <section class="critique-section verification-section"><h3>Suggested Verification Experiment</h3><p id="reflection-experiment"></p><span class="micro-label">PROPOSED / NOT EXECUTED</span></section>
+        </section>
+        <section class="inspector-panel" id="matchups-panel" role="tabpanel" aria-labelledby="matchups-tab" data-inspector-panel="matchups" hidden>
+            <div class="matchup-summary"><span class="micro-label">PAIRWISE TOURNAMENT</span><span id="matchup-record"></span></div>
+            <div id="matchup-list" class="matchup-list"></div>
+            <p class="inspector-footnote">Elo changes are illustrative demo outcomes, not measured performance.</p>
+        </section>
+        <section class="inspector-panel" id="citations-panel" role="tabpanel" aria-labelledby="citations-tab" data-inspector-panel="citations" hidden>
+            <p class="citation-context">Literature associated with <span class="mono" id="citation-hypothesis-id">H-04</span>. Notes are paraphrased evidence summaries.</p>
+            <div id="citation-list" class="citation-list"></div>
+            <p class="inspector-footnote">Follow the external identifier to verify the original publication and claims.</p>
+        </section>
+    </div>
+</aside>

@@ -37,7 +37,7 @@ async def recent(
     conn: aiosqlite.Connection, session_id: str, *, limit: int = 100
 ) -> list[dict[str, Any]]:
     async with conn.execute(
-        """SELECT ts, session_id, task_id, agent, event, payload
+        """SELECT id, ts, session_id, task_id, agent, event, payload
              FROM events WHERE session_id=?
             ORDER BY ts DESC LIMIT ?""",
         (session_id, limit),
@@ -47,7 +47,7 @@ async def recent(
     for r in rows:
         out.append(
             {
-                "ts": r["ts"],
+                "id": r["id"], "ts": r["ts"],
                 "session_id": r["session_id"],
                 "task_id": r["task_id"],
                 "agent": r["agent"],

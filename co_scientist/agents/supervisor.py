@@ -79,11 +79,20 @@ class Supervisor:
         n_initial: int = 3,
         wall_clock_seconds: int | None = None,
         resume_session_id: str | None = None,
+        workflow_mode: str | None = None,
+        session_id: str | None = None,
     ) -> str:
         conn = await db_mod.connect(self.cfg)
         try:
             if resume_session_id is None:
-                session = await self._create_session(conn, goal, preferences_text, wall_clock_seconds)
+                if session_id is None:
+                    session = await self._create_session(
+                        conn, goal, preferences_text, wall_clock_seconds, workflow_mode
+                    )
+                else:
+                    session = await sess_repo.fetch(conn, session_id)
+                    if session is None:
+                        raise RuntimeError(f"no such prepared session: {session_id}")
                 bind(session_id=session.id)
                 log.info(
                     "session_started",
@@ -162,6 +171,7 @@ class Supervisor:
         goal: str,
         preferences_text: str | None,
         wall_clock_seconds: int | None,
+        workflow_mode: str | None = None,
     ) -> Session:
         sid = ids.session_id()
         now = datetime.now(UTC)
@@ -170,10 +180,14 @@ class Supervisor:
 
         plan = ResearchPlan(objective=goal.strip(), preferences=[], idea_attributes=[])
         snap: dict[str, Any] = json.loads(json.dumps(self.cfg.model_dump(exclude={"secrets"})))
+        mode = workflow_mode or ("agent_rl" if self.cfg.agent_rl.enabled else "general")
+        if mode not in ("general", "agent_rl"):
+            raise ValueError("workflow_mode must be 'general' or 'agent_rl'")
+        snap["agent_rl"]["enabled"] = mode == "agent_rl"
         s = Session(
             id=sid, created_at=now, updated_at=now, status="running",
             research_goal=goal, research_plan=plan,
-            config_snapshot=snap,
+            config_snapshot=snap, workflow_mode=mode,
             budget_tokens=self.cfg.run.budget_tokens, budget_usd=self.cfg.run.budget_usd,
             wall_deadline=now + timedelta(seconds=wall),
         )
@@ -244,7 +258,7 @@ class Supervisor:
         session: Session,
         tracker: StabilityTracker,
     ) -> StopReason | None:
-        agents = self._build_agents(deps)
+        agents = self._build_agents(deps, session)
         sem = asyncio.Semaphore(self.cfg.run.concurrency)
         inflight: set[asyncio.Task] = set()
         worker_seq = 0
@@ -378,6 +392,14 @@ class Supervisor:
                 ))
         elif result.kind == "review_completed":
             for hid in result.hypothesis_ids:
+                if session.workflow_mode == "agent_rl" and self.cfg.agent_rl.design_after_review:
+                    await task_repo.enqueue(conn, Task(
+                        id=ids.task_id(), session_id=session.id,
+                        created_at=datetime.now(UTC),
+                        agent="experimentation", action="DesignExperiment",
+                        target_id=hid, payload={}, priority=90, status="pending",
+                        idempotency_key=f"{hid}::experiment::design",
+                    ))
                 await task_repo.enqueue(conn, Task(
                     id=ids.task_id(), session_id=session.id,
                     created_at=datetime.now(UTC),
@@ -576,12 +598,16 @@ class Supervisor:
 
     # ----------------------------- helpers ----------------------------- #
 
-    def _build_agents(self, deps: AgentDeps) -> dict[str, object]:
+    def _build_agents(self, deps: AgentDeps, session: Session) -> dict[str, object]:
         out: dict[str, object] = {
             "generation": GenerationAgent(deps),
             "reflection": ReflectionAgent(deps),
             "ranking": RankingAgent(deps),
         }
+        if session.workflow_mode == "agent_rl":
+            from .experimentation import ExperimentationAgent
+
+            out["experimentation"] = ExperimentationAgent(deps)
         # Evolution / Proximity / Meta-review register if importable.
         try:
             from .evolution import EvolutionAgent

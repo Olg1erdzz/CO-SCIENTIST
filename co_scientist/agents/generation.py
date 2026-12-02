@@ -67,6 +67,14 @@ class GenerationAgent(BaseAgent):
             "empty searches is far better than running out of turns with nothing."
         )
 
+        if session.workflow_mode == "agent_rl":
+            articles_block += (
+                "\n\nAgent-RL workflow: identify a specific algorithmic intervention, "
+                "matched baselines, observable predictions, alternative explanations, "
+                "and failure criteria in your hypothesis. Separate literature evidence "
+                "from unverified claims. Empty search results do not prove novelty; "
+                "state search limitations. Never imply experiments have been run."
+            )
         prompt = render(
             "generation.literature",
             goal=plan.objective,

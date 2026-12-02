@@ -72,6 +72,7 @@ API_PROVIDERS = frozenset({
     "anthropic",
     "openai",
     "openai_compatible",
+    "nbu",            # OpenAI-compatible; endpoint settings loaded from pi config
     "openrouter",
     "gemini",
     "google",         # alias for "gemini"
@@ -169,6 +170,8 @@ def get_provider(
     log = get_logger("llm.provider")
 
     name = (getattr(cfg.llm, "provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER).strip().lower()
+    if name == "nbu":
+        name = "openai_compatible"
     if name not in KNOWN_PROVIDERS:
         log.warning("unknown_llm_provider", configured=name, fallback=DEFAULT_PROVIDER)
         name = DEFAULT_PROVIDER
@@ -253,6 +256,8 @@ def check_backend(cfg) -> BackendStatus:
     only preflight possible without spending money.
     """
     name = (getattr(cfg.llm, "provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER).strip().lower()
+    if name == "nbu":
+        name = "openai_compatible"
     if name not in KNOWN_PROVIDERS:
         name = DEFAULT_PROVIDER
     if name in API_PROVIDERS:

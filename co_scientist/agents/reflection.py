@@ -53,6 +53,10 @@ class ReflectionAgent(BaseAgent):
                 "Use the available search tools (web_search, pubmed_search, "
                 "arxiv_search, europe_pmc_search, web_fetch) to gather supporting "
                 "and contradicting evidence. Cite URLs that you actually fetched."
+                + ("\nAgent-RL review: examine causal identifiability, baseline fairness, "
+                   "outcome/process reward confounds, rollout-budget matching, held-out "
+                   "generalization and reward hacking. Never treat predictions as results."
+                   if session.workflow_mode == "agent_rl" else "")
             ),
         )
 

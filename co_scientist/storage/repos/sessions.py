@@ -87,6 +87,11 @@ def _row_to_session(row: aiosqlite.Row) -> Session:
         research_goal=row["research_goal"],
         research_plan=ResearchPlan.model_validate_json(row["research_plan"]),
         config_snapshot=json.loads(row["config_snapshot"]),
+        # Existing sessions predate per-session modes. Infer legacy opt-in runs.
+        workflow_mode=(
+            "agent_rl" if json.loads(row["config_snapshot"]).get("agent_rl", {}).get("enabled")
+            else "general"
+        ),
         budget_tokens=row["budget_tokens"],
         budget_usd=row["budget_usd"],
         budget_used_tokens=row["budget_used_tokens"],

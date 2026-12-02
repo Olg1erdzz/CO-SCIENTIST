@@ -1,130 +1,22 @@
 {% extends "base.html" %}
-{% block title %}Session {{ session.id[-12:] }} — AI Co-Scientist{% endblock %}
+{% block title %}研究工作台 · Co-Scientist{% endblock %}
 {% block content %}
-<hgroup>
-    <h1>Session <code>{{ session.id[-12:] }}</code></h1>
-    <p><span class="status status-{{ session.status }}">{{ session.status }}</span>
-       — goal: {{ session.research_goal[:200] }}</p>
-</hgroup>
-
-<details>
-    <summary>Research plan</summary>
-    <pre>{{ session.research_plan.model_dump_json(indent=2) }}</pre>
-</details>
-
-<div class="grid">
-    <article>
-        <header><strong>Budget</strong></header>
-        <p>${{ "%.2f"|format(session.budget_used_usd) }} / ${{ "%.2f"|format(session.budget_usd) }}
-        ({{ "%.0f"|format(100 * session.budget_used_usd / session.budget_usd if session.budget_usd > 0 else 0) }}%)</p>
-        <progress value="{{ session.budget_used_usd }}" max="{{ session.budget_usd }}"></progress>
-    </article>
-    <article>
-        <header><strong>Tokens</strong></header>
-        <p>{{ session.budget_used_tokens }} / {{ session.budget_tokens }}</p>
-        <progress value="{{ session.budget_used_tokens }}" max="{{ session.budget_tokens }}"></progress>
-    </article>
-    <article>
-        <header><strong>API calls</strong></header>
-        <p>{{ usage.n_calls if usage else 0 }} total</p>
-        {% if usage and usage.cache_read %}
-        <small>Cache reads: {{ usage.cache_read }} tokens</small>
-        {% endif %}
-    </article>
+<div class="eyebrow">RESEARCH SESSION · {{ session.id[-8:] }}</div>
+<h1>{{ session.research_goal }}</h1>
+<p><span class="status status-{{ session.status }}">{{ {'done':'运行结束','running':'正在研究','aborted':'已中止'}.get(session.status,session.status) }}</span> <span class="tag">{{ 'Agentic RL' if session.workflow_mode == 'agent_rl' else '通用科研' }}</span> <small>更新于 {{ session.updated_at.strftime('%Y-%m-%d %H:%M') }}</small></p>
+<div class="workflow">
+<div class="step done"><b>01 目标解析</b>Research Plan</div><span class="arrow">→</span>
+<div class="step {{ 'done' if hypotheses else 'pending' }}"><b>02 假设生成</b>Generation</div><span class="arrow">→</span>
+<div class="step {{ 'done' if hypotheses|selectattr('state','equalto','reviewed')|list else 'pending' }}"><b>03 证据审查</b>Reflection</div><span class="arrow">→</span>
+{% if session.workflow_mode == 'agent_rl' %}<div class="step {{ 'done' if experiments else 'pending' }}"><b>04 实验设计</b>Experimentation</div><span class="arrow">→</span>{% endif %}
+<div class="step {{ 'done' if recent_matches else 'pending' }}"><b>05 竞赛排序</b>Ranking</div><span class="arrow">→</span>
+<div class="step {{ 'done' if session.final_overview else 'pending' }}"><b>06 综合报告</b>Meta-review</div>
 </div>
-
-<div class="grid">
-    <button hx-post="/api/sessions/{{ session.id }}/pause" hx-swap="none">Pause</button>
-    <button hx-post="/api/sessions/{{ session.id }}/resume" hx-swap="none" class="secondary">Resume</button>
-    <button hx-post="/api/sessions/{{ session.id }}/abort" hx-swap="none" hx-confirm="Abort this session?" class="contrast">Abort</button>
-    {% if session.final_overview %}
-        <a href="/sessions/{{ session.id }}/overview" role="button">View final overview →</a>
-    {% endif %}
-</div>
-
-<section>
-    <h2>Leaderboard ({{ hypotheses|length }})</h2>
-    {% if not hypotheses %}
-    <p><em>No hypotheses yet — agents are working.</em></p>
-    {% else %}
-    <table id="leaderboard">
-        <thead><tr><th>Elo</th><th>State</th><th>Title</th><th>Strategy</th><th>Matches</th></tr></thead>
-        <tbody>
-        {% for h in hypotheses %}
-        <tr>
-            <td>{% if h.elo %}{{ "%.0f"|format(h.elo) }}{% else %}—{% endif %}</td>
-            <td><span class="status status-{{ h.state }}">{{ h.state }}</span></td>
-            <td><a href="/sessions/{{ session.id }}/hypotheses/{{ h.id }}">{{ h.title or h.id }}</a></td>
-            <td><code>{{ h.strategy }}</code></td>
-            <td>{{ h.matches_played }}</td>
-        </tr>
-        {% endfor %}
-        </tbody>
-    </table>
-    {% endif %}
-</section>
-
-<section>
-    <h2>Recent matches</h2>
-    {% if not recent_matches %}
-    <p><em>No tournament matches yet.</em></p>
-    {% else %}
-    <ul id="matches-feed">
-    {% for m in recent_matches %}
-        <li><small>{{ m.created_at[11:19] }}</small>
-            <code>{{ m.hyp_a[-8:] }}</code> vs <code>{{ m.hyp_b[-8:] }}</code> ·
-            mode <code>{{ m.mode }}</code> · winner <strong>{{ m.winner or "?" }}</strong>
-            {% if m.elo_a_after %}
-            → {{ "%.0f"|format(m.elo_a_after) }} / {{ "%.0f"|format(m.elo_b_after) }}
-            {% endif %}
-        </li>
-    {% endfor %}
-    </ul>
-    {% endif %}
-</section>
-
-<section>
-    <h2>Feedback</h2>
-    <form method="POST" action="/api/sessions/{{ session.id }}/feedback"
-          hx-post="/api/sessions/{{ session.id }}/feedback" hx-swap="none">
-        <fieldset role="group">
-            <input type="text" name="text" placeholder="Add a directive, preference, or note" required>
-            <select name="kind">
-                <option value="directive">directive</option>
-                <option value="preference">preference</option>
-            </select>
-            <button type="submit">Send</button>
-        </fieldset>
-        <input type="hidden" name="target_id" value="">
-    </form>
-</section>
-
-<section>
-    <h3>Live events</h3>
-    <ul id="events-log" style="font-family:monospace;font-size:0.85em;max-height:14rem;overflow:auto"></ul>
-</section>
-
-<script>
-(function() {
-    const es = new EventSource("/api/sessions/{{ session.id }}/events");
-    const log = document.getElementById("events-log");
-    function push(name, payload) {
-        const li = document.createElement("li");
-        li.textContent = new Date().toISOString().substr(11, 8) + " " + name +
-                         " " + (payload ? JSON.stringify(payload).slice(0, 200) : "");
-        log.insertBefore(li, log.firstChild);
-        while (log.children.length > 80) log.removeChild(log.lastChild);
-    }
-    ["session_started","task_started","task_completed","task_failed",
-     "hypothesis_created","review_completed","match_complete",
-     "tournament_match_complete","session_done","human_feedback",
-     "session_paused","session_resumed","session_aborted"].forEach(name => {
-        es.addEventListener(name, e => {
-            try { push(name, JSON.parse(e.data)); }
-            catch { push(name, e.data); }
-        });
-    });
-    es.onerror = () => push("[sse error]", null);
-})();
-</script>
+{% if hypotheses|selectattr('state','equalto','draft')|list %}<div class="notice">本次研究包含尚未完成证据审查的假设。报告属于初步研究建议，不代表经过实验验证或竞赛排序。</div>{% endif %}
+<div class="grid"><div class="panel"><small>研究假设</small><h2>{{ hypotheses|length }}</h2></div><div class="panel"><small>竞赛场次</small><h2>{{ recent_matches|length }}</h2></div><div class="panel"><small>模型调用</small><h2>{{ usage.n_calls if usage else 0 }}</h2></div></div>
+<section class="panel"><div class="section-head"><h2>研究假设</h2><span>Hypothesis workspace</span></div>
+{% for h in hypotheses %}<div><a class="hyp-title" href="/sessions/{{ session.id }}/hypotheses/{{ h.id }}">{{ h.title }}</a><p>{{ h.summary }}</p><span class="status status-{{ h.state }}">{{ h.state }}</span> <small>策略：{{ h.strategy }} · 比赛：{{ h.matches_played }}</small></div>{% endfor %}
+{% if not hypotheses %}<p>正在生成研究假设…</p>{% endif %}</section>
+<section class="panel"><h2>实验设计</h2>{% for a in experiments %}{% set e=a.record %}<h3>{{ e.intervention }}</h3><p><b>环境：</b>{{ e.environment }}　<b>预算：</b>{{ e.budget }}</p><p><b>评价指标：</b>{{ e.metrics|join('；') }}</p><small>这是实验方案，不是已执行的实验结果。</small>{% else %}<p>尚未生成实验设计。{{ '需完成前置审查后进入 Experimentation。' if session.workflow_mode == 'agent_rl' else '通用科研模式不启用领域实验设计；可在新研究中选择 Agent-RL 增强。' }}</p>{% endfor %}</section>
+<section class="panel"><h2>研究计划</h2><p>{{ session.research_plan.objective }}</p><ul>{% for p in session.research_plan.preferences %}<li>{{ p }}</li>{% endfor %}</ul>{% if session.final_overview %}<a class="button primary" href="/sessions/{{ session.id }}/overview">查看综合研究报告 →</a>{% endif %}</section>
 {% endblock %}

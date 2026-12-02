@@ -1,0 +1,103 @@
+<main class="hypothesis-arena" aria-labelledby="arena-title">
+    <div class="arena-heading">
+        <div>
+            <span class="section-index">02</span>
+            <h1 id="arena-title">Hypothesis Arena</h1>
+        </div>
+        <div class="arena-domain-control">
+            <label class="micro-label" for="domain-select">DOMAIN</label>
+            <select id="domain-select" aria-label="Research domain">
+                {% for snapshot in snapshots %}<option value="{{ snapshot.id }}">{{ snapshot.label }}</option>{% endfor %}
+            </select>
+        </div>
+    </div>
+    <nav class="view-tabs" aria-label="Arena views">
+        <button class="view-tab is-active" type="button" data-view="tournament" aria-selected="true">Tournament</button>
+        <button class="view-tab" type="button" data-view="evolution" aria-selected="false">Evolution</button>
+        <button class="view-tab" type="button" data-view="review" aria-selected="false">Meta-Review</button>
+        <span class="snapshot-stamp">DEMO SNAPSHOT / ITER 03</span>
+    </nav>
+    <div class="arena-canvas panel-scroll">
+        {% for snapshot in snapshots %}
+        <div class="arena-snapshot" data-arena-domain="{{ snapshot.id }}"{% if not loop.first %} hidden{% endif %}>
+            <section class="arena-view" data-arena-view="tournament" aria-label="Tournament leaderboard">
+                <div class="tournament-intro">
+                    <div><span class="micro-label">RESEARCH OBJECTIVE</span><p>{{ snapshot.goal }}</p></div>
+                    <span class="iteration-badge">ITER <strong>03</strong><span>/ 05</span></span>
+                </div>
+                <div class="table-toolbar">
+                    <div class="filter-group" role="group" aria-label="Filter hypotheses by status">
+                        <button type="button" class="filter-button is-active" data-filter="all" aria-pressed="true">All <span>{{ snapshot.hypotheses|length }}</span></button>
+                        <button type="button" class="filter-button" data-filter="active" aria-pressed="false">Active</button>
+                        <button type="button" class="filter-button" data-filter="evolved" aria-pressed="false">Evolved</button>
+                        <button type="button" class="filter-button" data-filter="pruned" aria-pressed="false">Pruned</button>
+                    </div>
+                    <div class="table-tools">
+                        <label class="search-control"><span class="sr-only">Search hypotheses</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><input type="search" placeholder="Filter hypotheses" data-search></label>
+                        <label class="sort-control"><span class="sr-only">Sort hypotheses</span><select data-sort><option value="elo">Elo rating</option><option value="win_rate">Win rate</option><option value="novelty">Novelty</option></select></label>
+                    </div>
+                </div>
+                <div class="table-scroll">
+                    <table class="hypothesis-table">
+                        <thead><tr><th class="rank-column">RANK</th><th>HYPOTHESIS</th><th class="elo-column">ELO RATING</th><th class="matchups-column">MATCHUPS</th><th class="scores-column">N / F</th></tr></thead>
+                        <tbody>
+                            {% for h in snapshot.hypotheses|sort(attribute='elo', reverse=true) %}
+                            <tr class="hypothesis-row{% if loop.first %} is-selected{% endif %}" data-hypothesis="{{ h.id }}" data-status="{{ h.state }}" data-elo="{{ h.elo }}" data-win-rate="{{ h.wins / (h.wins + h.losses) }}" data-novelty="{{ h.novelty }}" tabindex="0" aria-selected="{{ 'true' if loop.first else 'false' }}">
+                                <td class="rank-cell"><span class="rank-value">{{ '%02d'|format(loop.index) }}</span><span class="rank-change{% if loop.index == 1 %} rank-up{% endif %}">{{ '↑2' if loop.index == 1 else ('↑1' if loop.index == 2 else ('—' if loop.index < 5 else '↓1')) }}</span></td>
+                                <td class="hypothesis-cell"><div class="hypothesis-title-line"><h2>{{ h.title }}</h2><span class="state-label state-{{ h.state }}">{{ h.state }}</span></div><p>{{ h.summary }}</p>{% if h.parents %}<span class="lineage-label">{{ h.origin }} from {{ h.parents|join(' × ') }}</span>{% else %}<span class="lineage-label">{{ h.origin }} hypothesis</span>{% endif %}</td>
+                                <td class="elo-cell"><strong>{{ h.elo }}</strong><span class="rating-track" aria-hidden="true"><span style="--rating: {{ ((h.elo - 1300) / 450 * 100)|round|int }}%"></span></span></td>
+                                <td class="matchup-cell"><span>{{ '%02d'|format(h.wins) }}W</span><span class="matchup-separator">—</span><span>{{ '%02d'|format(h.losses) }}L</span></td>
+                                <td class="score-cell"><div><span>{{ h.novelty }}</span><span class="score-track"><i style="--score: {{ h.novelty }}%"></i></span></div><div><span>{{ h.feasibility }}</span><span class="score-track"><i style="--score: {{ h.feasibility }}%"></i></span></div></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    <p class="table-empty" hidden>No hypotheses match this filter.</p>
+                </div>
+                <div class="table-caption"><span>Scores normalized to 100</span><span>Static pairwise tournament · illustrative Elo</span></div>
+            </section>
+            <section class="arena-view" data-arena-view="evolution" aria-label="Hypothesis lineage" hidden>
+                <div class="lineage-intro"><div><span class="micro-label">EVOLUTION GRAPH</span><h2>Hypothesis Lineage</h2></div><span class="micro-label">03 ITERATIONS / DIRECTED</span></div>
+                <div class="lineage-legend" aria-label="Lineage legend"><span><i class="legend-line"></i>Inheritance</span><span><i class="legend-line legend-crossover"></i>Crossover</span><span><i class="legend-line legend-pruned"></i>Pruned branch</span><span><i class="legend-node"></i>Seed</span></div>
+                <div class="lineage-scroll">
+                    <svg class="lineage-graph" viewBox="0 0 880 570" role="img" aria-labelledby="lineage-title-{{ snapshot.id }} lineage-desc-{{ snapshot.id }}">
+                        <title id="lineage-title-{{ snapshot.id }}">{{ snapshot.short }} hypothesis evolution</title>
+                        <desc id="lineage-desc-{{ snapshot.id }}">Seed hypotheses H-01, H-02 and H-05 branch into mutations and a crossover. H-06 is pruned after reflection. Select a node to inspect it.</desc>
+                        <defs><marker id="arrow-{{ snapshot.id }}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 8 4 0 8" fill="none" stroke="currentColor" stroke-width="1"></path></marker></defs>
+                        <g class="generation-guides" aria-hidden="true"><text x="36" y="52">ITER 01 / SEED</text><text x="320" y="52">ITER 02 / MUTATION</text><text x="626" y="52">ITER 03 / SYNTHESIS</text><path d="M275 35V530M590 35V530"></path></g>
+                        <g class="lineage-edges" aria-hidden="true">
+                            <path d="M228 152H280Q296 152 296 168V227Q296 243 312 243H340" marker-end="url(#arrow-{{ snapshot.id }})"></path>
+                            <path d="M228 330H272Q288 330 288 314V275Q288 259 304 259H340" marker-end="url(#arrow-{{ snapshot.id }})"></path>
+                            <path d="M228 152H272Q288 152 288 136V128Q288 112 304 112H340" class="edge-pruned" marker-end="url(#arrow-{{ snapshot.id }})"></path>
+                            <path d="M550 243H594Q610 243 610 259V337Q610 353 626 353H640" class="edge-crossover" marker-end="url(#arrow-{{ snapshot.id }})"></path>
+                            <path d="M228 422H584Q600 422 600 406V377Q600 361 616 361H640" class="edge-crossover" marker-end="url(#arrow-{{ snapshot.id }})"></path>
+                        </g>
+                        {% set positions = {'H-01': [36, 126], 'H-02': [36, 304], 'H-05': [36, 396], 'H-03': [340, 217], 'H-06': [340, 86], 'H-04': [640, 327]} %}
+                        {% for h in snapshot.hypotheses %}
+                        {% set x, y = positions[h.id] %}
+                        <g class="lineage-node{% if h.id == 'H-04' %} is-selected{% endif %} node-{{ h.state }}" data-hypothesis="{{ h.id }}" data-node-id="{{ h.id }}" transform="translate({{ x }}, {{ y }})" tabindex="0" role="button" aria-label="Inspect {{ h.id }}: {{ h.title }}">
+                            <rect width="192" height="78" rx="4"></rect><circle class="node-indicator" cx="18" cy="21" r="3"></circle><text class="node-id" x="30" y="25">{{ h.id }}</text><text class="node-state" x="175" y="25" text-anchor="end">{{ h.state|upper }}</text><text class="node-elo" x="16" y="55">{{ h.elo }}</text><text class="node-rating-label" x="63" y="54">ELO</text><path class="node-rating" d="M16 66H176"></path><path class="node-rating-value" d="M16 66H{{ 16 + (h.elo - 1300) / 450 * 160 }}"></path>
+                        </g>
+                        {% endfor %}
+                    </svg>
+                </div>
+                <p class="lineage-caption">Select a node to inspect its mechanism, matchups and supporting literature.</p>
+            </section>
+            <section class="arena-view" data-arena-view="review" aria-label="Meta-review report" hidden>
+                <article class="meta-review">
+                    <header class="paper-header"><span class="micro-label">CO-SCIENTIST / META-REVIEW</span><h2>{{ snapshot.title }}</h2><p class="paper-deck">A comparative synthesis of six candidate research hypotheses, their evidentiary basis and paths to experimental validation.</p><div class="paper-meta"><span>{{ snapshot.short }}</span><span>ITERATION 03 / 05</span><span>DEMO SYNTHESIS</span></div></header>
+                    <section><h3><span>01</span>Executive Synthesis</h3><p>The current tournament favors <button class="citation-link" type="button" data-citation="H-04">[H-04]</button>, which combines two complementary lines of inquiry rather than extending a single baseline. Its leading position reflects a stronger experimental pathway and a more explicit account of failure modes; it is not evidence of realized task performance.</p><p>{{ snapshot.goal }} The comparison below prioritizes hypotheses that make their causal or algorithmic assumptions testable under a fixed evaluation budget.</p></section>
+                    <section><h3><span>02</span>Top Ranked Hypotheses Comparison</h3><p><button class="citation-link" type="button" data-citation="H-04">[H-04]</button> and <button class="citation-link" type="button" data-citation="H-02">[H-02]</button> occupy distinct positions on the novelty–feasibility frontier. The former offers a broader synthesis with additional integration risk; the latter preserves a more direct implementation path. <button class="citation-link" type="button" data-citation="H-05">[H-05]</button> remains competitive where its core assumption can be isolated in a controlled ablation.</p><div class="paper-comparison"><div><span>HYP.</span><span>ELO</span><span>NOVELTY</span><span>FEASIBILITY</span></div>{% for h in snapshot.hypotheses[:3] %}<button type="button" data-citation="{{ h.id }}"><span>{{ h.id }}</span><span>{{ h.elo }}</span><span>{{ h.novelty }} / 100</span><span>{{ h.feasibility }} / 100</span></button>{% endfor %}</div></section>
+                    <section><h3><span>03</span>Identified Research Gaps</h3><p>{{ snapshot.gaps }}</p><p>Pruned branch <button class="citation-link" type="button" data-citation="H-06">[H-06]</button> should remain in the evaluation suite as a negative control. Its failure clarifies which modeling assumptions are necessary rather than merely beneficial.</p></section>
+                    <section><h3><span>04</span>Recommended Experimental Roadmap</h3><ol class="research-roadmap">{% for step in snapshot.roadmap %}<li>{{ step }}</li>{% endfor %}</ol></section>
+                    <footer class="paper-note">Illustrative synthesis generated from static demo data. Claims require empirical validation; citations refer to external literature, not experiments performed in this workspace.</footer>
+                </article>
+            </section>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="arena-status">
+        <span>HYPOTHESES <span class="numeric" id="visible-hypotheses">06</span><span class="status-divider">/</span><span id="active-domain-label">{{ snapshots[0].short }}</span></span>
+        <span id="arena-view-status">ELO TOURNAMENT · STATIC SNAPSHOT</span>
+    </div>
+</main>

@@ -1,0 +1,18 @@
+<footer class="telemetry-bar" id="telemetry-drawer" aria-label="Agent telemetry log">
+    <div class="telemetry-summary">
+        <button class="telemetry-identity" id="log-toggle" type="button" aria-expanded="false" aria-controls="log-panel" title="Toggle telemetry (`)">
+            <span class="terminal-prompt" aria-hidden="true">&gt;_</span><span class="micro-label">AGENT TELEMETRY</span>
+        </button>
+        <span class="telemetry-empty" id="latest-event">No active events</span>
+        <span class="log-state" id="log-state">COLLAPSED · `</span>
+    </div>
+    <section class="log-panel" id="log-panel" aria-label="Structured agent events" hidden>
+        <div class="log-toolbar">
+            <label class="micro-label" for="log-agent-filter">FILTER</label>
+            <select id="log-agent-filter"><option value="all">All agents</option></select>
+            <span class="log-count" id="log-count">00 EVENTS</span>
+            <button class="command-button" id="copy-logs" type="button">Copy log</button>
+        </div>
+        <ol class="log-stream" id="log-stream" aria-live="polite" aria-relevant="additions"></ol>
+    </section>
+</footer>

@@ -42,6 +42,11 @@ class ScienceSkillsCfg(BaseModel):
     pinned_commit: str = ""
 
 
+class AgentRLCfg(BaseModel):
+    enabled: bool = False  # legacy global fallback; new sessions choose their own mode
+    design_after_review: bool = True
+
+
 class EmbeddingsCfg(BaseModel):
     """Embeddings are chosen independently of the reasoning backend.
 
@@ -142,6 +147,7 @@ class ModelsCfg(BaseModel):
     metareview_final: str = "anthropic/claude-opus-4-7"
     classifier: str = "anthropic/claude-haiku-4.5"
     judge: str = "anthropic/claude-sonnet-4-6"
+    experimentation: str = "anthropic/claude-opus-4-7"
 
 
 class ThinkingCfg(BaseModel):
@@ -374,6 +380,7 @@ class Config(BaseModel):
     run: RunCfg = Field(default_factory=RunCfg)
     storage: StorageCfg = Field(default_factory=StorageCfg)
     science_skills: ScienceSkillsCfg = Field(default_factory=ScienceSkillsCfg)
+    agent_rl: AgentRLCfg = Field(default_factory=AgentRLCfg)
     embeddings: EmbeddingsCfg = Field(default_factory=EmbeddingsCfg)
     vectors: VectorsCfg = Field(default_factory=VectorsCfg)
     ranking: RankingCfg = Field(default_factory=RankingCfg)
@@ -442,6 +449,10 @@ def load_config(extra_path: Path | None = None) -> Config:
             merged = _deep_merge(merged, _read_toml(p))
 
     cfg = Config.model_validate(merged)
+    if cfg.llm.provider == "nbu":
+        from .config_nbu import configure_nbu
+
+        cfg = configure_nbu(cfg)
     # secrets pulled from env via Secrets() — already wired by default_factory above
     return cfg
 

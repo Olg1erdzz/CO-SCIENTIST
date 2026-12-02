@@ -1,18 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Overview — {{ session.id[-12:] }}{% endblock %}
+{% block title %}综合研究报告 · Co-Scientist{% endblock %}
 {% block content %}
-<nav aria-label="breadcrumb">
-    <ul>
-        <li><a href="/">Sessions</a></li>
-        <li><a href="/sessions/{{ session.id }}">{{ session.id[-12:] }}</a></li>
-        <li>overview</li>
-    </ul>
-</nav>
-<details>
-    <summary>Raw markdown</summary>
-    <pre>{{ overview_md }}</pre>
-</details>
-<article>
-    {{ overview_html | safe }}
-</article>
+<div class="section-head"><div><div class="eyebrow">RESEARCH OVERVIEW</div><h1>综合研究报告</h1></div><a class="button" href="/sessions/{{ session.id }}">← 返回工作台</a></div>
+<div class="notice">本报告由多智能体系统生成，用于科研构思与实验规划；其中假设和实验建议需要研究者进一步验证。</div>
+<article class="report">{{ overview_html | safe }}</article>
 {% endblock %}

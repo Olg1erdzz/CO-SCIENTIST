@@ -1,0 +1,68 @@
+<div class="research-overlay" id="research-overlay" hidden>
+    <section class="research-drawer" id="research-drawer" role="dialog" aria-modal="true" aria-labelledby="new-research-title" aria-describedby="new-research-description">
+        <header class="research-drawer-header">
+            <div>
+                <span class="micro-label">NEW RESEARCH PROTOCOL</span>
+                <h2 id="new-research-title">Define a research session</h2>
+            </div>
+            <button class="research-close" id="research-close" type="button" aria-label="Close new research panel">Close</button>
+        </header>
+        <p class="research-drawer-description" id="new-research-description">Specify a falsifiable research question and the actual execution limits. Launching persists a live session and starts the Supervisor.</p>
+        <form id="research-form" novalidate>
+            <section class="protocol-section">
+                <div class="protocol-section-heading"><h3>Research Goal</h3><span class="micro-label">REQUIRED</span></div>
+                <div class="protocol-presets" aria-label="Research goal presets">
+                    <button type="button" data-goal-preset="agent_rl">Agent RL</button>
+                    <button type="button" data-goal-preset="retrieval">Search &amp; Recommendation</button>
+                    <button type="button" data-goal-preset="embodied">Embodied AI</button>
+                </div>
+                <label class="protocol-field" for="research-goal">
+                    <span class="sr-only">Research goal</span>
+                    <textarea id="research-goal" name="goal" rows="5" maxlength="20000" required placeholder="How can verifiable process rewards improve credit assignment in long-horizon tool-use agents?"></textarea>
+                </label>
+                <p class="protocol-field-error" id="goal-error" data-error-for="goal" hidden></p>
+            </section>
+            <section class="protocol-section">
+                <div class="protocol-section-heading"><h3>Constraints / Context</h3><span class="micro-label">OPTIONAL</span></div>
+                <label class="protocol-field" for="research-preferences">
+                    <span class="sr-only">Research preferences, constraints and context</span>
+                    <textarea id="research-preferences" name="preferences" rows="3" maxlength="20000" placeholder="Prioritize held-out generalization and small, reproducible experiments."></textarea>
+                </label>
+                <p class="protocol-field-error" data-error-for="preferences" hidden></p>
+            </section>
+            <section class="protocol-section">
+                <div class="protocol-section-heading"><h3>Execution Parameters</h3><span class="micro-label">SUPERVISOR</span></div>
+                <div class="protocol-grid">
+                    <label class="protocol-field" for="research-workflow"><span>Workflow</span>
+                        <select id="research-workflow" name="workflow_mode">
+                            <option value="general">General research</option>
+                            <option value="agent_rl">Agent-RL enhanced</option>
+                        </select>
+                    </label>
+                    <label class="protocol-field" for="research-budget"><span>Budget / USD</span>
+                        <input id="research-budget" name="budget_usd" type="number" min="1" step="0.5" value="{{ new_session_defaults.budget_usd }}" required>
+                    </label>
+                    <label class="protocol-field" for="research-initial"><span>Initial hypotheses</span>
+                        <input id="research-initial" name="n_initial" type="number" min="1" max="10" step="1" value="{{ new_session_defaults.n_initial }}" required>
+                    </label>
+                    <label class="protocol-field" for="research-wall-clock"><span>Time limit / seconds</span>
+                        <input id="research-wall-clock" name="wall_clock_seconds" type="number" min="300" step="60" value="{{ new_session_defaults.wall_clock_seconds }}" required>
+                    </label>
+                </div>
+                <p class="protocol-field-error" data-error-for="workflow_mode" hidden></p>
+                <p class="protocol-field-error" data-error-for="budget_usd" hidden></p>
+                <p class="protocol-field-error" data-error-for="n_initial" hidden></p>
+                <p class="protocol-field-error" data-error-for="wall_clock_seconds" hidden></p>
+            </section>
+            <details class="protocol-advanced">
+                <summary>Advanced Parameters</summary>
+                <p>These are the complete execution parameters exposed by the existing session API. Model routing, token budgets and infrastructure settings remain in the server configuration.</p>
+                <dl><div><dt>Agent-RL workflow</dt><dd>Controlled experiment design and result assessment</dd></div><div><dt>Minimum time limit</dt><dd class="mono">300 seconds</dd></div><div><dt>Initial hypotheses</dt><dd class="mono">1–10</dd></div></dl>
+            </details>
+            <footer class="protocol-footer">
+                <div class="protocol-status" id="protocol-status" role="status" aria-live="polite"><span id="protocol-summary">{{ new_session_defaults.n_initial }} hypotheses · {{ new_session_defaults.wall_clock_seconds }}s · ${{ new_session_defaults.budget_usd }} USD</span><span class="protocol-error" id="protocol-error" hidden></span></div>
+                <div class="protocol-actions"><button class="command-button" id="research-cancel" type="button">Cancel</button><button class="protocol-launch" id="research-launch" type="submit">Launch Session</button></div>
+            </footer>
+        </form>
+    </section>
+</div>

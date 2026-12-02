@@ -7,7 +7,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-TaskAgent = Literal["generation", "reflection", "ranking", "evolution", "proximity", "metareview"]
+TaskAgent = Literal[
+    "generation", "reflection", "ranking", "evolution", "proximity", "metareview", "experimentation"
+]
 TaskAction = Literal[
     # Generation
     "CreateInitialHypotheses",
@@ -25,6 +27,8 @@ TaskAction = Literal[
     # Meta-review
     "GenerateSystemFeedback",
     "GenerateFinalResearchOverview",
+    "DesignExperiment",
+    "ValidateResults",
 ]
 TaskStatus = Literal["pending", "leased", "in_progress", "done", "failed", "dead", "cancelled"]
 
@@ -61,6 +65,8 @@ TaskResultKind = Literal[
     "evolution_completed",
     "system_feedback_generated",
     "final_overview_generated",
+    "experiment_designed",
+    "results_validated",
     "noop",
 ]
 

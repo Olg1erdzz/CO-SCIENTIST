@@ -69,6 +69,45 @@ RECORD_HYPOTHESIS_TOOL: dict[str, Any] = {
 }
 
 
+RECORD_EXPERIMENT_TOOL: dict[str, Any] = {
+    "name": "record_experiment",
+    "description": "Record a controlled Agent-RL experiment plan, not experimental evidence.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "intervention": {"type": "string"},
+            "baselines": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "controls": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "environment": {"type": "string"},
+            "reward": {"type": "string"},
+            "seeds": {"type": "integer", "minimum": 2},
+            "budget": {"type": "string"},
+            "metrics": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "support_criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "refutation_criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "risks": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["intervention", "baselines", "controls", "environment", "seeds", "budget", "metrics", "support_criteria", "refutation_criteria"]
+    }
+}
+
+
+RECORD_RESULT_ASSESSMENT_TOOL: dict[str, Any] = {
+    "name": "record_result_assessment",
+    "description": "Assess real imported experiment results without inventing measurements.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "verdict": {"type": "string", "enum": ["supports", "refutes", "inconclusive"]},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+            "limitations": {"type": "array", "items": {"type": "string"}},
+            "next_step": {"type": "string"}
+        },
+        "required": ["verdict", "evidence", "limitations", "next_step"]
+    }
+}
+
+
 RECORD_REVIEW_TOOL: dict[str, Any] = {
     "name": "record_review",
     "description": (

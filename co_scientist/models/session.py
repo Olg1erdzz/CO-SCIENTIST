@@ -32,6 +32,7 @@ class Session(BaseModel):
     research_goal: str
     research_plan: ResearchPlan
     config_snapshot: dict
+    workflow_mode: Literal["general", "agent_rl"] = "general"
     budget_tokens: int
     budget_usd: float
     budget_used_tokens: int = 0

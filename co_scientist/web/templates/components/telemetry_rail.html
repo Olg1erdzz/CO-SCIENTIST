@@ -1,0 +1,54 @@
+{% set active = snapshots[0] %}
+<aside class="telemetry-rail panel-scroll" aria-labelledby="telemetry-title">
+    <div class="rail-heading">
+        <span class="section-index">01</span>
+        <h1 id="telemetry-title">Pipeline &amp; Telemetry</h1>
+    </div>
+    <div id="rail-content">
+    {% for snapshot in snapshots %}
+    <div class="rail-snapshot" data-rail-domain="{{ snapshot.id }}"{% if not loop.first %} hidden{% endif %}>
+        <section class="rail-section brief-section" aria-labelledby="brief-title-{{ snapshot.id }}">
+            <div class="section-heading">
+                <h2 id="brief-title-{{ snapshot.id }}">Research Brief</h2>
+                <span class="section-code">{{ snapshot.short }}</span>
+            </div>
+            <p class="brief-title">{{ snapshot.title }}</p>
+            <dl class="metric-weights">
+                {% for metric, weight in snapshot.weights.items() %}
+                <div><dt>{{ metric }}</dt><dd>{{ '%.2f'|format(weight) }}</dd></div>
+                {% endfor %}
+            </dl>
+        </section>
+        <section class="rail-section" aria-labelledby="agents-title-{{ snapshot.id }}">
+            <div class="section-heading">
+                <h2 id="agents-title-{{ snapshot.id }}">Agent Matrix</h2>
+                <span class="section-code">06 UNITS</span>
+            </div>
+            <ul class="agent-matrix" aria-label="Static agent snapshot">
+                <li><span class="agent-state state-complete" aria-hidden="true"></span><span class="agent-name">Generation</span><span class="agent-metric">06 gen</span></li>
+                <li><span class="agent-state state-complete" aria-hidden="true"></span><span class="agent-name">Reflection</span><span class="agent-metric">18 rev</span></li>
+                <li><span class="agent-state state-complete" aria-hidden="true"></span><span class="agent-name">Ranking</span><span class="agent-metric">45 pairs</span></li>
+                <li><span class="agent-state state-running" aria-hidden="true"></span><span class="agent-name">Evolution</span><span class="agent-metric">03 branches</span></li>
+                <li><span class="agent-state state-complete" aria-hidden="true"></span><span class="agent-name">Proximity</span><span class="agent-metric">30 links</span></li>
+                <li><span class="agent-state state-idle" aria-hidden="true"></span><span class="agent-name">Meta-review</span><span class="agent-metric">ready</span></li>
+            </ul>
+        </section>
+        <section class="rail-section iteration-section" aria-labelledby="iterations-title-{{ snapshot.id }}">
+            <div class="section-heading">
+                <h2 id="iterations-title-{{ snapshot.id }}">Iteration Timeline</h2>
+                <span class="section-code">03 / 05</span>
+            </div>
+            <ol class="iteration-timeline">
+                <li><span class="iteration-node" aria-hidden="true"></span><span class="iteration-name">ITER 03</span><span class="iteration-stats">+1 / −1</span><span class="iteration-note">Current synthesis</span></li>
+                <li><span class="iteration-node" aria-hidden="true"></span><span class="iteration-name">ITER 02</span><span class="iteration-stats">+2 / −0</span><span class="iteration-note">Crossover &amp; mutation</span></li>
+                <li><span class="iteration-node" aria-hidden="true"></span><span class="iteration-name">ITER 01</span><span class="iteration-stats">+3 / −0</span><span class="iteration-note">Seed hypotheses</span></li>
+            </ol>
+        </section>
+    </div>
+    {% endfor %}
+    </div>
+    <div class="rail-footnote">
+        <span class="micro-label">STATIC RESEARCH SNAPSHOT</span>
+        <span class="mono">DEMO / NO LIVE CONNECTION</span>
+    </div>
+</aside>

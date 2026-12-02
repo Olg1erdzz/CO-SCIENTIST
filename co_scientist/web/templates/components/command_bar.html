@@ -1,0 +1,26 @@
+<header class="command-bar">
+    <div class="command-brand"><span class="wordmark">CO-SCIENTIST</span><span class="version">v0.4</span></div>
+    <div class="research-context">
+        <span class="context-label">RESEARCH</span>
+        <span class="context-value" id="research-title">{{ snapshots[0].title }}</span>
+        <span class="context-iteration" id="context-iteration">ITER 03 / 05</span>
+    </div>
+    <div class="command-actions">
+        <span class="connection-state" id="connection-state"><span class="status-dot" aria-hidden="true"></span><span id="connection-label">STATIC DEMO</span></span>
+        <button class="command-button command-primary" id="new-research" type="button" aria-haspopup="dialog">New Research</button>
+        <div class="run-controls" role="group" aria-label="Run controls">
+            <select id="mode-select" aria-label="Run mode"><option value="simulation">Simulation</option><option value="live">Live SSE</option></select>
+            <select id="live-session" aria-label="Live research session" hidden><option value="">Loading sessions</option></select>
+            <button class="command-button command-primary" id="run-toggle" type="button">Start</button>
+            <button class="command-button" id="reset-simulation" type="button" title="Reset simulation">Reset</button>
+        </div>
+        <div class="export-controls" role="group" aria-label="Export report">
+            <button class="command-button" id="export-md" type="button">Export MD</button>
+            <button class="command-button" id="export-pdf" type="button">Print PDF</button>
+        </div>
+        <div class="theme-control" role="group" aria-label="Color theme">
+            <button class="theme-option" type="button" data-theme-toggle="light" aria-pressed="true" title="Paper theme">P</button>
+            <button class="theme-option" type="button" data-theme-toggle="dark" aria-pressed="false" title="Instrument theme">I</button>
+        </div>
+    </div>
+</header>

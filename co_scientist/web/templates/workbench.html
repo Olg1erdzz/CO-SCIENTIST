@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="Canvas">
+    <link rel="icon" href="data:,">
+    <title>Co-Scientist · Research Workbench</title>
+    <script>
+        try {
+            const theme = localStorage.getItem("co-scientist-theme");
+            if (theme === "light" || theme === "dark") {
+                document.documentElement.dataset.theme = theme;
+            }
+        } catch (_) { /* Storage can be unavailable in restricted contexts. */ }
+        document.documentElement.style.colorScheme = document.documentElement.dataset.theme;
+    </script>
+    <link rel="preload" href="{{ url_for('static', path='fonts/inter-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="{{ url_for('static', path='fonts/newsreader-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{ url_for('static', path='workbench.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='workbench_views.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='workbench_live.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='workbench_research.css') }}">
+    <script src="{{ url_for('static', path='workbench.js') }}" defer></script>
+    <script id="workbench-data" type="application/json">{{ workbench_payload|safe }}</script>
+    <script src="{{ url_for('static', path='workbench_views.js') }}" defer></script>
+    <script src="{{ url_for('static', path='workbench_live.js') }}" defer></script>
+    <script src="{{ url_for('static', path='workbench_research.js') }}" defer></script>
+</head>
+<body class="workbench-body">
+    <div class="workbench">
+        {% include "components/command_bar.html" %}
+        <div class="workbench-grid">
+            {% include "components/telemetry_rail.html" %}
+            {% include "components/hypothesis_arena.html" %}
+            {% include "components/evidence_inspector.html" %}
+        </div>
+        {% include "components/telemetry_log.html" %}
+    </div>
+    {% include "components/new_research.html" %}
+</body>
+</html>

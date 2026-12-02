@@ -1,28 +1,6 @@
 {% extends "base.html" %}
-{% block title %}New session — AI Co-Scientist{% endblock %}
+{% block title %}新研究 · Co-Scientist{% endblock %}
 {% block content %}
-<h1>Start a new session</h1>
-<form method="POST" action="/sessions/new">
-    <label>Research goal
-        <textarea name="goal" rows="3" placeholder="Investigate plausible mechanisms by which X causes Y..."  required></textarea>
-    </label>
-    <label>Preferences (optional, free text)
-        <textarea name="preferences" rows="2" placeholder="prefer mechanistically specific, testable hypotheses"></textarea>
-    </label>
-    <div class="grid">
-        <label>Budget (USD)
-            <input type="number" name="budget_usd" step="0.5" min="1" value="{{ default_budget }}">
-        </label>
-        <label>Initial generations (parallel)
-            <input type="number" name="n_initial" min="1" max="10" value="3">
-        </label>
-        <label>Wall clock (s)
-            <input type="number" name="wall_clock_seconds" min="60" step="60" value="7200">
-        </label>
-    </div>
-    <button type="submit">Launch</button>
-    <a href="/" role="button" class="secondary">Cancel</a>
-</form>
-<p><small>The session runs in the same process as this UI. You'll be redirected back to the
-sessions list — it should appear at the top within a few seconds.</small></p>
+<div style="max-width:780px;margin:auto"><div class="eyebrow">NEW RESEARCH SESSION</div><h1>提出一个值得验证的问题</h1><p style="color:var(--muted)">描述研究方向即可。系统将拆解目标，检索证据，生成可证伪的研究假设与实验方案。</p>
+<form method="POST" action="/sessions/new"><label>研究工作流</label><select name="workflow_mode"><option value="general" selected>通用科研 · 文献、假设、审查、竞赛与综合报告</option><option value="agent_rl">Agent-RL 增强 · 通用流程 + 受控实验设计与结果验证</option></select><label>研究目标</label><textarea name="goal" rows="4" placeholder="例如：如何改善 GRPO 在多步工具调用 Agent 中的 credit assignment？" required></textarea><label>研究偏好（可选）</label><textarea name="preferences" rows="2" placeholder="例如：关注 held-out generalization，优先小规模可复现的实验"></textarea><div class="grid"><div><label>预算上限（USD）</label><input type="number" name="budget_usd" step="1" min="1" value="{{ default_budget }}"></div><div><label>并行初始假设数</label><input type="number" name="n_initial" min="1" max="10" value="2"></div><div><label>运行时间（秒）</label><input type="number" name="wall_clock_seconds" min="300" step="60" value="1800"></div></div><button class="button primary" type="submit">开始研究 →</button> <a class="button" href="/">返回</a></form><p><small>建议预留至少 15–30 分钟，让审查、实验设计和排序流程充分执行。</small></p></div>
 {% endblock %}
