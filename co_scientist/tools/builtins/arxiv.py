@@ -14,7 +14,7 @@ import httpx
 
 from ..base import ToolCtx, ToolResult
 
-ARXIV_URL = "http://export.arxiv.org/api/query"
+ARXIV_URL = "https://export.arxiv.org/api/query"
 _NS = {"a": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 
 
@@ -53,7 +53,7 @@ class ArxivSearchTool:
         }[sort]
 
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
                 r = await client.get(
                     ARXIV_URL,
                     params={

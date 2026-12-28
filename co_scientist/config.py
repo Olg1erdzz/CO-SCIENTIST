@@ -374,6 +374,8 @@ class Secrets(BaseSettings):
     BRAVE_API_KEY: str = ""
     NCBI_API_KEY: str = ""
     OPENALEX_API_KEY: str = ""
+    DEEPSEEK_API_KEY: str = ""
+    SEMANTIC_SCHOLAR_API_KEY: str = ""
 
 
 class Config(BaseModel):
@@ -481,6 +483,7 @@ _PROVIDER_ENV_VARS: dict[str, str] = {
     "together":           "TOGETHER_API_KEY",
     "mistral":            "MISTRAL_API_KEY",
     "ollama":             "",   # keyless — local endpoint
+    "deepseek":           "DEEPSEEK_API_KEY",
     "claude_cli":         "",   # keyless — Claude Code subscription login
     "codex_cli":          "",   # keyless — ChatGPT subscription login
 }
@@ -501,7 +504,7 @@ def has_llm_key(cfg: Config) -> bool:
     # Explicit OPENAI_API_KEY is always honored (lets users repurpose presets).
     openai_compat_envs = {
         "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY",
-        "GROQ_API_KEY", "TOGETHER_API_KEY", "MISTRAL_API_KEY",
+        "GROQ_API_KEY", "TOGETHER_API_KEY", "MISTRAL_API_KEY", "DEEPSEEK_API_KEY",
     }
     if env_var in openai_compat_envs and (
         cfg.secrets.OPENAI_API_KEY or os.environ.get("OPENAI_API_KEY")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from typing import Any
 
 import aiosqlite
 
@@ -99,3 +100,101 @@ def _row_to_session(row: aiosqlite.Row) -> Session:
         wall_deadline=datetime.fromisoformat(row["wall_deadline"]) if row["wall_deadline"] else None,
         final_overview=row["final_overview"],
     )
+
+
+async def attach_owner(
+    conn: aiosqlite.Connection,
+    session_id: str,
+    *,
+    user_id: str,
+    title: str,
+    language: str,
+    provider: str | None,
+    model: str | None,
+    literature_sources: list[str] | None,
+) -> None:
+    await conn.execute(
+        """UPDATE sessions
+              SET user_id=?, title=?, language=?, provider=?, model=?,
+                  literature_sources=?, updated_at=?
+            WHERE id=?""",
+        (
+            user_id,
+            title,
+            language,
+            provider,
+            model,
+            json.dumps(literature_sources or []),
+            _now(),
+            session_id,
+        ),
+    )
+    await conn.commit()
+
+
+async def list_for_user(
+    conn: aiosqlite.Connection,
+    user_id: str,
+    *,
+    query: str | None = None,
+    status: str | None = None,
+    pinned: bool | None = None,
+) -> list[dict[str, Any]]:
+    sql = """SELECT s.id, s.status, s.research_goal, s.title, s.pinned, s.language,
+                    s.stage, s.provider, s.model, s.created_at, s.updated_at,
+                    s.budget_usd, s.budget_used_usd, s.final_overview,
+                    (SELECT COUNT(*) FROM hypotheses WHERE session_id = s.id) AS n_hyps,
+                    (SELECT MAX(elo) FROM hypotheses WHERE session_id = s.id) AS top_elo,
+                    (SELECT COUNT(*) FROM papers WHERE session_id = s.id) AS n_papers
+               FROM sessions s
+              WHERE s.user_id=?"""
+    args: list[Any] = [user_id]
+    if status:
+        sql += " AND s.status=?"
+        args.append(status)
+    if pinned is True:
+        sql += " AND s.pinned=1"
+    if query:
+        sql += " AND (s.research_goal LIKE ? OR IFNULL(s.title,'') LIKE ?)"
+        like = f"%{query}%"
+        args.extend([like, like])
+    sql += " ORDER BY s.pinned DESC, s.updated_at DESC LIMIT 200"
+    async with conn.execute(sql, args) as cur:
+        rows = await cur.fetchall()
+    return [dict(r) for r in rows]
+
+
+async def owned_by(conn: aiosqlite.Connection, session_id: str, user_id: str) -> bool:
+    async with conn.execute(
+        "SELECT 1 FROM sessions WHERE id=? AND user_id=?", (session_id, user_id)
+    ) as cur:
+        return await cur.fetchone() is not None
+
+
+async def rename(conn: aiosqlite.Connection, session_id: str, title: str) -> None:
+    await conn.execute(
+        "UPDATE sessions SET title=?, updated_at=? WHERE id=?",
+        (title, _now(), session_id),
+    )
+    await conn.commit()
+
+
+async def set_pinned(conn: aiosqlite.Connection, session_id: str, pinned: bool) -> None:
+    await conn.execute(
+        "UPDATE sessions SET pinned=?, updated_at=? WHERE id=?",
+        (1 if pinned else 0, _now(), session_id),
+    )
+    await conn.commit()
+
+
+async def set_stage(conn: aiosqlite.Connection, session_id: str, stage: str) -> None:
+    await conn.execute(
+        "UPDATE sessions SET stage=?, updated_at=? WHERE id=?",
+        (stage, _now(), session_id),
+    )
+    await conn.commit()
+
+
+async def delete_session(conn: aiosqlite.Connection, session_id: str) -> None:
+    await conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+    await conn.commit()

@@ -26,6 +26,7 @@ import aiosqlite
 
 from .. import ids
 from ..config import Config
+from ..i18n import set_language
 from ..llm.budgets import TokenBudget
 from ..llm.prompts import render
 from ..llm.provider import get_provider
@@ -94,11 +95,13 @@ class Supervisor:
                     if session is None:
                         raise RuntimeError(f"no such prepared session: {session_id}")
                 bind(session_id=session.id)
+                set_language((session.config_snapshot or {}).get("ui_language"))
                 log.info(
                     "session_started",
                     goal=goal[:120], session_id=session.id,
                     budget_usd=session.budget_usd, n_initial=n_initial,
                 )
+                await self._harvest_literature(conn, session)
                 await self._emit(conn, session.id, "session_started", {
                     "goal": goal[:200], "n_initial": n_initial,
                     "budget_usd": session.budget_usd,
@@ -131,6 +134,7 @@ class Supervisor:
                 if session is None:
                     raise RuntimeError(f"no such session: {resume_session_id}")
                 bind(session_id=session.id)
+                set_language((session.config_snapshot or {}).get("ui_language"))
                 log.info("session_resumed", session_id=session.id, status=session.status)
                 reclaimed = await task_repo.reclaim_expired_leases(
                     conn, session.id, max_attempts=self.cfg.lease.max_attempts,
@@ -239,6 +243,23 @@ class Supervisor:
             domain_hint=record.get("domain_hint") or None,
             notes=record.get("notes") or None,
         )
+
+    async def _harvest_literature(self, conn: aiosqlite.Connection, session: Session) -> None:
+        from ..literature import harvest_literature
+
+        sources = (session.config_snapshot or {}).get("literature_sources")
+        try:
+            await harvest_literature(
+                self.cfg, conn, session_id=session.id, query=session.research_goal,
+                sources=sources if isinstance(sources, list) else None,
+            )
+            await conn.execute(
+                "UPDATE sessions SET stage=?, updated_at=? WHERE id=?",
+                ("literature", datetime.now(UTC).isoformat(), session.id),
+            )
+            await conn.commit()
+        except Exception:
+            log.exception("literature_harvest_failed", session_id=session.id)
 
     async def _apply_plan(
         self, conn: aiosqlite.Connection, session: Session, plan: ResearchPlan

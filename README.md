@@ -34,11 +34,13 @@ pip install -e ".[dev]"
 
 ### 2. 配置模型
 
-默认使用 OpenRouter：
+服务可以在没有任何服务器端 LLM 密钥的情况下启动。注册账号后，在界面中为当前用户保存
+OpenRouter、OpenAI、Anthropic、Gemini、DeepSeek 或 OpenAI-compatible 的 API Key。
+密钥加密存储，接口与日志不会回传明文。
 
 ```bash
 cp .env.example .env
-# 在 .env 中配置 OPENROUTER_API_KEY，或选择其他 Provider。
+# 可选：为 CLI 研究或嵌入模型提供服务器端密钥。
 ```
 
 也可以在项目根目录创建 `co-scientist.toml`。该文件已加入 `.gitignore`，用于保存
@@ -69,7 +71,7 @@ co-scientist doctor
 co-scientist serve --host 127.0.0.1 --port 7878
 ```
 
-打开 `http://127.0.0.1:7878/`，点击 **New Research**：
+打开 `http://127.0.0.1:7878/`，注册并登录后点击 **新研究**：
 
 1. 填写 **Research Goal**。
 2. 可选填写 **Constraints / Context**。
@@ -315,17 +317,19 @@ data/artifacts/<session_id>/final/overview.md
 
 ## 前端架构与数据边界
 
-技术栈为 FastAPI、Jinja2、原生 JavaScript、CSS 和 SSE，无前端构建步骤。
+技术栈为 FastAPI、SQLite、Vite + React + TypeScript。生产构建输出到
+`co_scientist/web/spa/`，由同一 FastAPI 进程托管。
 
-- `workbench.css`：Design Tokens、双主题和三栏骨架。
-- `workbench_views.*`：研究视图、谱系、检视器与共享选择状态。
-- `workbench_live.*`：Simulation、真实会话、SSE、日志和导出。
-- `workbench_research.*`：New Research Protocol 创建面板。
-- `web/protocol.py`：数据库快照和标准 SSE 事件适配。
-- `web/demo_data.py`：仅用于 Simulation 的专业演示快照。
+- 注册 / 登录后，研究记录按用户隔离。
+- 侧栏支持检索、状态筛选、置顶、重命名、删除与导出。
+- 工作区包含假设排序、文献浏览器与研究报告。
+- 默认简体中文，可切换 English；`language` 会传给后端生成链路。
 
-Demo 与真实会话严格隔离；Simulation 不写入研究数据库。前端设计规范见
-[`docs/DESIGH_SPEC.md`](docs/DESIGH_SPEC.md)。
+前端开发：
+
+```bash
+cd frontend && npm install && npm run build
+```
 
 ## 主要目录
 

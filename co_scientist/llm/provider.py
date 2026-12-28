@@ -80,6 +80,7 @@ API_PROVIDERS = frozenset({
     "together",       # convenience preset
     "mistral",        # convenience preset
     "ollama",         # convenience preset
+    "deepseek",       # DeepSeek OpenAI-compatible API
 })
 
 # Everything accepted in `[llm] provider`.
@@ -133,6 +134,11 @@ OPENAI_COMPAT_PRESETS: dict[str, dict[str, str | dict[str, str] | None]] = {
     "ollama": {
         "base_url": "http://localhost:11434/v1",
         "api_key_env": "OLLAMA_API_KEY",   # usually unset; allow blank
+        "default_headers_factory": None,
+    },
+    "deepseek": {
+        "base_url": "https://api.deepseek.com",
+        "api_key_env": "DEEPSEEK_API_KEY",
         "default_headers_factory": None,
     },
 }
