@@ -6,7 +6,9 @@ are never written to SQLite, artifacts, logs, or API responses.
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -14,7 +16,7 @@ from urllib.parse import urlparse
 from fastapi import Request
 
 from ..config import Config, has_llm_key
-from ..llm.provider import KNOWN_PROVIDERS, OPENAI_COMPAT_PRESETS
+from ..llm.provider import KNOWN_PROVIDERS
 
 HEADER_PROVIDER = "x-coscientist-provider"
 HEADER_MODEL = "x-coscientist-model"
@@ -99,6 +101,57 @@ class UserLLM:
         }
 
 
+_BLOCKED_NETWORKS = tuple(
+    ipaddress.ip_network(item)
+    for item in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+
+
+def host_is_private(host: str) -> bool:
+    """True when a hostname resolves to a loopback, link-local, or private address."""
+    lowered = host.strip(".").lower()
+    if lowered in {"localhost", "metadata.google.internal"} or lowered.endswith(".localhost"):
+        return True
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return True
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr.split("%")[0])
+        except ValueError:
+            continue
+        if ip.is_multicast or any(ip in network for network in _BLOCKED_NETWORKS):
+            return True
+    return False
+
+
+def sanitize_base_url(url: str | None) -> str | None:
+    """Accept only public HTTPS endpoints. Reject credentials, private hosts, and junk."""
+    if not url:
+        return None
+    parsed = urlparse(url.strip())
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    if host_is_private(parsed.hostname):
+        return None
+    return url.strip().rstrip("/")
+
+
 def parse_user_llm(request: Request) -> UserLLM:
     headers = request.headers
     provider = (headers.get(HEADER_PROVIDER) or "").strip().lower() or None
@@ -110,11 +163,8 @@ def parse_user_llm(request: Request) -> UserLLM:
         auth = (headers.get("authorization") or "").strip()
         if auth.lower().startswith("bearer "):
             api_key = auth[7:].strip() or None
-    base_url = (headers.get(HEADER_BASE_URL) or "").strip() or None
-    if base_url:
-        parsed = urlparse(base_url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            base_url = None
+    raw_base_url = (headers.get(HEADER_BASE_URL) or "").strip() or None
+    base_url = sanitize_base_url(raw_base_url) if raw_base_url else None
     if provider and provider not in WEB_PROVIDERS and provider not in KNOWN_PROVIDERS:
         provider = None
     return UserLLM(provider=provider, model=model, api_key=api_key, base_url=base_url)
@@ -137,14 +187,17 @@ def apply_user_llm(cfg: Config, user: UserLLM) -> Config:
     provider = (user.provider or next_cfg.llm.provider or "openrouter").strip().lower()
     if provider == "google":
         provider = "gemini"
+    # A custom endpoint is honored only when the caller brought their own key.
+    # Otherwise a server-side key would be sent to an arbitrary host.
+    custom_base = sanitize_base_url(user.base_url) if user.api_key else None
     if provider == "deepseek":
         next_cfg.llm.provider = "openai_compatible"
-        next_cfg.llm.openai.base_url = user.base_url or "https://api.deepseek.com/v1"
+        next_cfg.llm.openai.base_url = custom_base or "https://api.deepseek.com/v1"
     else:
         next_cfg.llm.provider = provider
-        if user.base_url:
-            next_cfg.llm.openai.base_url = user.base_url
-        elif provider in OPENAI_COMPAT_PRESETS:
+        if custom_base:
+            next_cfg.llm.openai.base_url = custom_base
+        else:
             next_cfg.llm.openai.base_url = None
 
     if user.model:

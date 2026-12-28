@@ -41,6 +41,7 @@ from .credentials import (
     parse_user_llm,
     public_error,
     redact_secrets,
+    sanitize_base_url,
 )
 from .llm_probe import test_user_llm
 from .protocol import adapt_event, history_events, overview_markdown, session_snapshot
@@ -131,6 +132,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def new_session_form() -> RedirectResponse:
         return RedirectResponse(url="/", status_code=303)
 
+    def _reject_unsafe_base_url(request: Request, user: UserLLM) -> None:
+        raw_base = (request.headers.get("x-coscientist-base-url") or "").strip()
+        if not raw_base:
+            return
+        if sanitize_base_url(raw_base) is None:
+            raise HTTPException(status_code=400, detail="Base URL must be a public HTTPS endpoint")
+        if not user.api_key:
+            raise HTTPException(status_code=400, detail="A custom base URL requires your own API key")
+
     def _session_cfg(session_id: str | None, user: UserLLM) -> Config:
         stored = app.state.session_llm.get(session_id) if session_id else None
         merged = merge_user_llm(user, stored)
@@ -207,7 +217,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/api/sessions", status_code=201)
     async def api_create_session(request: Request, payload: NewSessionRequest) -> JSONResponse:
-        session_id = await _launch_session(payload, parse_user_llm(request))
+        user = parse_user_llm(request)
+        _reject_unsafe_base_url(request, user)
+        session_id = await _launch_session(payload, user)
         return JSONResponse({"session_id": session_id, "status": "running"}, status_code=201)
 
     @app.post("/sessions/new")
@@ -225,7 +237,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             n_initial=n_initial, wall_clock_seconds=wall_clock_seconds,
             workflow_mode=workflow_mode,
         )
-        session_id = await _launch_session(payload, parse_user_llm(request))
+        user = parse_user_llm(request)
+        _reject_unsafe_base_url(request, user)
+        session_id = await _launch_session(payload, user)
         return RedirectResponse(url=f"/s/{session_id}", status_code=303)
 
     @app.get("/sessions/{session_id}", include_in_schema=False)
@@ -247,6 +261,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/api/llm/test")
     async def api_llm_test(request: Request) -> JSONResponse:
         user = parse_user_llm(request)
+        _reject_unsafe_base_url(request, user)
         if not user.api_key and not llm_ready(cfg, user):
             raise HTTPException(status_code=401, detail="Add an API key in Settings")
         result = await test_user_llm(cfg, user)
@@ -377,6 +392,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         from ..agents.supervisor import Supervisor
 
         user = parse_user_llm(request)
+        _reject_unsafe_base_url(request, user)
         if user.api_key or user.provider or user.model or user.base_url:
             stored = app.state.session_llm.get(session_id) or UserLLM()
             app.state.session_llm[session_id] = merge_user_llm(user, stored)
@@ -438,6 +454,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     ) -> JSONResponse:
         conn = await db_mod.connect(cfg)
         try:
+            if await sess_repo.fetch(conn, session_id) is None:
+                raise HTTPException(status_code=404, detail="session not found")
+            if target_id:
+                hypothesis = await hyp_repo.fetch(conn, target_id)
+                if hypothesis is None or hypothesis.session_id != session_id:
+                    raise HTTPException(status_code=404, detail="hypothesis not found")
             fb = SystemFeedback(
                 id=ids.feedback_id(), session_id=session_id,
                 created_at=datetime.now(UTC),

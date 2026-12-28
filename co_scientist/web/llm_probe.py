@@ -8,7 +8,7 @@ import httpx
 
 from ..config import Config
 from ..llm.provider import OPENAI_COMPAT_PRESETS
-from .credentials import UserLLM, apply_user_llm, public_error, redact_secrets
+from .credentials import UserLLM, apply_user_llm, public_error, redact_secrets, sanitize_base_url
 
 
 async def test_user_llm(cfg: Config, user: UserLLM) -> dict[str, Any]:
@@ -64,10 +64,12 @@ async def _probe_openai_compat(cfg: Config, provider: str, model: str) -> None:
         key = cfg.secrets.OPENAI_API_KEY
         if not base:
             raise RuntimeError("Base URL required")
+        if sanitize_base_url(base) is None:
+            raise RuntimeError("Base URL must be a public HTTPS endpoint")
     if not key and provider not in {"ollama", "openai_compatible"}:
         raise RuntimeError("API key required")
     headers = {"Authorization": f"Bearer {key or 'compat-no-key'}"}
-    async with httpx.AsyncClient(timeout=12.0) as client:
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
         response = await client.get(f"{base.rstrip('/')}/models", headers=headers)
         if response.status_code < 400:
             return

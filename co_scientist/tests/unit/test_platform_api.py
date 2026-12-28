@@ -13,7 +13,12 @@ from co_scientist.storage import db as db_mod
 from co_scientist.storage.repos import hypotheses, literature, sessions
 from co_scientist.tools.literature import papers_from_tool_result
 from co_scientist.web.app import create_app
-from co_scientist.web.credentials import apply_user_llm, parse_user_llm, redact_secrets
+from co_scientist.web.credentials import (
+    apply_user_llm,
+    parse_user_llm,
+    redact_secrets,
+    sanitize_base_url,
+)
 
 
 def test_arxiv_results_normalize_to_papers() -> None:
@@ -37,6 +42,25 @@ def test_redact_secrets_strips_keys() -> None:
     text = redact_secrets(f"failed with {sample}", sample)
     assert sample not in text
     assert "[redacted]" in text
+
+
+def test_custom_base_url_is_ignored_without_a_user_key(tmp_cfg) -> None:
+    from co_scientist.web.credentials import UserLLM
+
+    tmp_cfg.secrets.OPENROUTER_API_KEY = "test-server-key"
+    cfg = apply_user_llm(tmp_cfg, UserLLM(
+        provider="openrouter",
+        base_url="https://example.com/v1",
+    ))
+    assert cfg.llm.openai.base_url in {None, ""}
+    assert cfg.secrets.OPENROUTER_API_KEY == "test-server-key"
+
+
+def test_private_and_http_base_urls_are_rejected() -> None:
+    assert sanitize_base_url("http://example.com/v1") is None
+    assert sanitize_base_url("https://127.0.0.1/v1") is None
+    assert sanitize_base_url("https://localhost/v1") is None
+    assert sanitize_base_url("https://example.com/v1") == "https://example.com/v1"
 
 
 def test_user_key_overrides_provider_and_model(tmp_cfg) -> None:
@@ -133,6 +157,66 @@ def test_workspace_and_literature_endpoints(tmp_cfg) -> None:
     assert page.status_code == 200
     assert lit_page.status_code == 200
     assert "sk-" not in str(workspace)
+
+
+def test_custom_base_url_without_user_key_is_rejected(tmp_cfg) -> None:
+    tmp_cfg.secrets.OPENROUTER_API_KEY = "test-server-key"
+    with TestClient(create_app(tmp_cfg)) as client:
+        response = client.post(
+            "/api/llm/test",
+            headers={
+                "X-CoScientist-Provider": "openrouter",
+                "X-CoScientist-Base-Url": "https://example.com/v1",
+            },
+        )
+    assert response.status_code == 400
+    assert "test-server-key" not in response.text
+
+
+def test_feedback_cannot_pin_a_hypothesis_from_another_session(tmp_cfg) -> None:
+    async def seed() -> None:
+        from datetime import UTC, datetime
+
+        from co_scientist.models import Hypothesis, ResearchPlan, Session
+        from co_scientist.storage.repos import hypotheses, sessions
+
+        conn = await db_mod.connect(tmp_cfg)
+        try:
+            now = datetime.now(UTC)
+            for sid in ("ses_a", "ses_b"):
+                await sessions.insert(conn, Session(
+                    id=sid, created_at=now, updated_at=now, status="done",
+                    research_goal="goal", research_plan=ResearchPlan(objective="goal"),
+                    config_snapshot={}, budget_tokens=1, budget_usd=1,
+                ))
+            await hypotheses.insert(conn, Hypothesis(
+                id="hyp_b", session_id="ses_b", created_at=now, created_by="generation",
+                strategy="literature", title="Other session", summary="Other",
+                full_text="Other", artifact_path="artifacts/ses_b/hypotheses/hyp_b.json",
+            ))
+        finally:
+            await conn.close()
+
+    asyncio.run(seed())
+    with TestClient(create_app(tmp_cfg)) as client:
+        response = client.post(
+            "/api/sessions/ses_a/feedback",
+            data={"text": "pin this", "kind": "pin", "target_id": "hyp_b"},
+        )
+    assert response.status_code == 404
+
+    async def check() -> None:
+        from co_scientist.storage.repos import hypotheses
+
+        conn = await db_mod.connect(tmp_cfg)
+        try:
+            hyp = await hypotheses.fetch(conn, "hyp_b")
+            assert hyp is not None
+            assert hyp.state == "draft"
+        finally:
+            await conn.close()
+
+    asyncio.run(check())
 
 
 def test_parse_user_llm_reads_headers() -> None:
