@@ -26,21 +26,21 @@ def _cfg(provider: str) -> Config:
 def test_anthropic_provider_requires_anthropic_key() -> None:
     cfg = _cfg("anthropic")
     assert not has_llm_key(cfg)
-    cfg.secrets.ANTHROPIC_API_KEY = "sk-fake"
+    cfg.secrets.ANTHROPIC_API_KEY = "test-api-placeholder"
     assert has_llm_key(cfg)
 
 
 def test_openrouter_provider_uses_openrouter_key() -> None:
     cfg = _cfg("openrouter")
     assert not has_llm_key(cfg)
-    cfg.secrets.OPENROUTER_API_KEY = "sk-or-fake"
+    cfg.secrets.OPENROUTER_API_KEY = "test-openrouter-placeholder"
     assert has_llm_key(cfg)
 
 
 def test_openrouter_provider_accepts_openai_api_key_as_override() -> None:
     """OPENAI_API_KEY is the universal override for OpenAI-compat presets."""
     cfg = _cfg("openrouter")
-    cfg.secrets.OPENAI_API_KEY = "sk-fake"
+    cfg.secrets.OPENAI_API_KEY = "test-api-placeholder"
     assert has_llm_key(cfg)
 
 
@@ -74,7 +74,7 @@ def test_provider_key_env_returns_expected_var_name() -> None:
 def test_anthropic_provider_does_not_accept_openai_key() -> None:
     """OPENAI_API_KEY shouldn't satisfy the Anthropic provider check."""
     cfg = _cfg("anthropic")
-    cfg.secrets.OPENAI_API_KEY = "sk-fake"
+    cfg.secrets.OPENAI_API_KEY = "test-api-placeholder"
     assert not has_llm_key(cfg)
 
 

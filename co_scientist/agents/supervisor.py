@@ -26,6 +26,7 @@ import aiosqlite
 
 from .. import ids
 from ..config import Config
+from ..language import language_instruction, session_language
 from ..llm.budgets import TokenBudget
 from ..llm.prompts import render
 from ..llm.provider import get_provider
@@ -110,7 +111,10 @@ class Supervisor:
                 )
                 llm = get_provider(self.cfg, db=conn, budget=budget)
                 tools = ToolRegistry(self.cfg).discover()
-                deps = AgentDeps(cfg=self.cfg, db=conn, llm=llm, tools=tools)
+                deps = AgentDeps(
+                    cfg=self.cfg, db=conn, llm=llm, tools=tools,
+                    language=session_language(session),
+                )
 
                 plan = await self._parse_goal(deps, session, goal, preferences_text)
                 await self._apply_plan(conn, session, plan)
@@ -145,7 +149,10 @@ class Supervisor:
                 )
                 llm = get_provider(self.cfg, db=conn, budget=budget)
                 tools = ToolRegistry(self.cfg).discover()
-                deps = AgentDeps(cfg=self.cfg, db=conn, llm=llm, tools=tools)
+                deps = AgentDeps(
+                    cfg=self.cfg, db=conn, llm=llm, tools=tools,
+                    language=session_language(session),
+                )
 
             tracker = StabilityTracker(
                 k=self.cfg.termination.elo_stability_k,
@@ -172,6 +179,7 @@ class Supervisor:
         preferences_text: str | None,
         wall_clock_seconds: int | None,
         workflow_mode: str | None = None,
+        language: str | None = None,
     ) -> Session:
         sid = ids.session_id()
         now = datetime.now(UTC)
@@ -184,6 +192,9 @@ class Supervisor:
         if mode not in ("general", "agent_rl"):
             raise ValueError("workflow_mode must be 'general' or 'agent_rl'")
         snap["agent_rl"]["enabled"] = mode == "agent_rl"
+        from ..language import normalize_language
+
+        snap["language"] = normalize_language(language)
         s = Session(
             id=sid, created_at=now, updated_at=now, status="running",
             research_goal=goal, research_plan=plan,
@@ -210,7 +221,11 @@ class Supervisor:
         r = route(self.cfg, "parse_goal", None)
         spec = AgentCallSpec(
             route=r,
-            system_blocks=[CachedBlock("You parse research goals into structured plans.", cache=True)],
+            system_blocks=[CachedBlock(
+                "You parse research goals into structured plans. "
+                + language_instruction(deps.language),
+                cache=True,
+            )],
             user_blocks=[CachedBlock(prompt, cache=False)],
             tools=[RECORD_RESEARCH_PLAN_TOOL],
             tool_choice={"type": "tool", "name": "record_research_plan"},

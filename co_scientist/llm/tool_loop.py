@@ -233,6 +233,12 @@ async def _run_driven(
             )
             for u in extract_urls(r.get("content")):
                 seen_urls.add(u)
+            if not r.get("is_error"):
+                from ..storage.literature_harvest import harvest_tool_result
+
+                await harvest_tool_result(
+                    registry._cfg, ctx.session_id, tu.name, r.get("content"),
+                )
 
         # Build next-turn spec: append the assistant message + a single user message
         # carrying all tool_result blocks. The assistant message must only carry

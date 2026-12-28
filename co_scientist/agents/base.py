@@ -8,6 +8,7 @@ from typing import Any
 import aiosqlite
 
 from ..config import Config
+from ..language import language_instruction
 from ..llm.provider import LLMProvider
 from ..models import Task, TaskResult
 from ..safety.quoting import SAFETY_PREAMBLE
@@ -22,6 +23,7 @@ class AgentDeps:
     db: aiosqlite.Connection
     llm: LLMProvider
     tools: ToolRegistry
+    language: str = "en"
 
 
 class BaseAgent:
@@ -40,7 +42,8 @@ class BaseAgent:
         """Common safety preamble prepended to every agent's system prompt."""
         return (
             f"You are the {self.name} agent in a multi-agent scientific research system. "
-            f"Operate carefully and cite your sources. {SAFETY_PREAMBLE}"
+            f"Operate carefully and cite your sources. {SAFETY_PREAMBLE} "
+            f"{language_instruction(self.deps.language)}"
         )
 
     @staticmethod

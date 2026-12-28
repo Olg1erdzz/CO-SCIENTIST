@@ -178,6 +178,10 @@ class CoScientistMcpServer:
 
         body = result.content if result.content is not None else {"ok": True}
         await self._log_tool_call(name, args, body, is_error=False, t0=t0)
+        if self.session_id:
+            from ..storage.literature_harvest import harvest_tool_result
+
+            await harvest_tool_result(self.cfg, self.session_id, name, body)
         return text_result(body)
 
     async def _log_tool_call(

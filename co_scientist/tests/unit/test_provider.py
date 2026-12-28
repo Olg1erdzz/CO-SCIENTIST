@@ -52,7 +52,7 @@ def test_known_providers_includes_presets() -> None:
 
 def test_get_provider_returns_openrouter_by_default() -> None:
     cfg = Config()
-    cfg.secrets.OPENROUTER_API_KEY = "sk-or-fake"
+    cfg.secrets.OPENROUTER_API_KEY = "test-openrouter-placeholder"
     with patch("openai.AsyncOpenAI"):
         p = get_provider(cfg, db=MagicMock(), budget=MagicMock())
     # OpenRouter speaks chat.completions, so it rides the OpenAI client.
@@ -81,7 +81,7 @@ def test_the_default_models_belong_to_the_default_provider() -> None:
 def test_get_provider_returns_anthropic_when_configured() -> None:
     cfg = Config()
     cfg.llm.provider = "anthropic"
-    cfg.secrets.ANTHROPIC_API_KEY = "sk-fake"
+    cfg.secrets.ANTHROPIC_API_KEY = "test-api-placeholder"
     with patch("co_scientist.llm.anthropic_client.AsyncAnthropic"):
         p = get_provider(cfg, db=MagicMock(), budget=MagicMock())
     # Quack-typing: anthropic client is the AnthropicClient class.
@@ -91,7 +91,7 @@ def test_get_provider_returns_anthropic_when_configured() -> None:
 def test_get_provider_returns_openai_when_configured() -> None:
     cfg = Config()
     cfg.llm.provider = "openai"
-    cfg.secrets.OPENAI_API_KEY = "sk-fake"
+    cfg.secrets.OPENAI_API_KEY = "test-api-placeholder"
     with patch("openai.AsyncOpenAI"):
         p = get_provider(cfg, db=MagicMock(), budget=MagicMock())
     assert type(p).__name__ == "OpenAIClient"
@@ -101,7 +101,7 @@ def test_get_provider_returns_openai_when_configured() -> None:
 def test_get_provider_unknown_falls_back_to_the_default() -> None:
     cfg = Config()
     cfg.llm.provider = "totally-made-up"
-    cfg.secrets.OPENROUTER_API_KEY = "sk-or-fake"
+    cfg.secrets.OPENROUTER_API_KEY = "test-openrouter-placeholder"
     with patch("openai.AsyncOpenAI"):
         p = get_provider(cfg, db=MagicMock(), budget=MagicMock())
     assert type(p).__name__ == "OpenAIClient"
@@ -112,7 +112,7 @@ def test_compat_mode_sets_base_url() -> None:
     cfg = Config()
     cfg.llm.provider = "openai_compatible"
     cfg.llm.openai.base_url = "https://api.groq.com/openai/v1"
-    cfg.secrets.OPENAI_API_KEY = "gsk-fake"
+    cfg.secrets.OPENAI_API_KEY = "test-groq-placeholder"
     with patch("openai.AsyncOpenAI") as mock_sdk:
         get_provider(cfg, db=MagicMock(), budget=MagicMock())
     mock_sdk.assert_called_once()
@@ -140,12 +140,12 @@ def test_provider_openrouter_uses_preset_base_url_and_key() -> None:
     cfg = Config()
     cfg.llm.provider = "openrouter"
     cfg.secrets.OPENAI_API_KEY = ""
-    cfg.secrets.OPENROUTER_API_KEY = "sk-or-fake"
+    cfg.secrets.OPENROUTER_API_KEY = "test-openrouter-placeholder"
     with patch("openai.AsyncOpenAI") as mock_sdk:
         get_provider(cfg, db=MagicMock(), budget=MagicMock())
     kwargs = mock_sdk.call_args.kwargs
     assert kwargs["base_url"] == "https://openrouter.ai/api/v1"
-    assert kwargs["api_key"] == "sk-or-fake"
+    assert kwargs["api_key"] == "test-openrouter-placeholder"
 
 
 def test_openrouter_sends_attribution_headers() -> None:
@@ -153,7 +153,7 @@ def test_openrouter_sends_attribution_headers() -> None:
     cfg.llm.provider = "openrouter"
     cfg.llm.openrouter.referer = "https://example.com"
     cfg.llm.openrouter.title = "My App"
-    cfg.secrets.OPENROUTER_API_KEY = "sk-or-fake"
+    cfg.secrets.OPENROUTER_API_KEY = "test-openrouter-placeholder"
     with patch("openai.AsyncOpenAI") as mock_sdk:
         get_provider(cfg, db=MagicMock(), budget=MagicMock())
     headers = mock_sdk.call_args.kwargs.get("default_headers", {})
@@ -164,7 +164,7 @@ def test_openrouter_sends_attribution_headers() -> None:
 def test_openrouter_skips_headers_when_unset() -> None:
     cfg = Config()
     cfg.llm.provider = "openrouter"
-    cfg.secrets.OPENROUTER_API_KEY = "sk-or-fake"
+    cfg.secrets.OPENROUTER_API_KEY = "test-openrouter-placeholder"
     with patch("openai.AsyncOpenAI") as mock_sdk:
         get_provider(cfg, db=MagicMock(), budget=MagicMock())
     # Either no default_headers, or an empty dict — never partial attribution.
@@ -198,7 +198,7 @@ def test_provider_google_is_alias_for_gemini() -> None:
 def test_provider_groq_preset() -> None:
     cfg = Config()
     cfg.llm.provider = "groq"
-    cfg.secrets.GROQ_API_KEY = "gsk-fake"
+    cfg.secrets.GROQ_API_KEY = "test-groq-placeholder"
     with patch("openai.AsyncOpenAI") as mock_sdk:
         get_provider(cfg, db=MagicMock(), budget=MagicMock())
     assert mock_sdk.call_args.kwargs["base_url"] == "https://api.groq.com/openai/v1"
@@ -209,7 +209,7 @@ def test_explicit_openai_api_key_overrides_preset_env() -> None:
     cfg = Config()
     cfg.llm.provider = "openrouter"
     cfg.secrets.OPENAI_API_KEY = "user-explicit"
-    cfg.secrets.OPENROUTER_API_KEY = "sk-or"
+    cfg.secrets.OPENROUTER_API_KEY = "test-or"
     with patch("openai.AsyncOpenAI") as mock_sdk:
         get_provider(cfg, db=MagicMock(), budget=MagicMock())
     assert mock_sdk.call_args.kwargs["api_key"] == "user-explicit"
@@ -221,7 +221,7 @@ def test_user_base_url_overrides_preset() -> None:
     cfg = Config()
     cfg.llm.provider = "openrouter"
     cfg.llm.openai.base_url = "https://my-private-mirror/v1"
-    cfg.secrets.OPENROUTER_API_KEY = "sk-or"
+    cfg.secrets.OPENROUTER_API_KEY = "test-or"
     with patch("openai.AsyncOpenAI") as mock_sdk:
         get_provider(cfg, db=MagicMock(), budget=MagicMock())
     assert mock_sdk.call_args.kwargs["base_url"] == "https://my-private-mirror/v1"
@@ -623,7 +623,7 @@ async def test_openai_call_persists_transcript_and_charges_budget(tmp_cfg, conn)
 
     cfg = tmp_cfg
     cfg.llm.provider = "openai"
-    cfg.secrets.OPENAI_API_KEY = "sk-fake"
+    cfg.secrets.OPENAI_API_KEY = "test-api-placeholder"
 
     try:
         # Insert a session row so the foreign key is satisfied.

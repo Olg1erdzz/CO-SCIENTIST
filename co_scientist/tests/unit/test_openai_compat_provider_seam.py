@@ -143,7 +143,7 @@ async def test_openrouter_does_not_leak_extra_content(tmp_cfg, conn):
 @pytest.mark.asyncio
 async def test_plain_openai_stays_strict(tmp_cfg, conn):
     cfg = tmp_cfg
-    cfg.secrets.OPENAI_API_KEY = "sk-fake"
+    cfg.secrets.OPENAI_API_KEY = "test-api-placeholder"
     sent = await _capture(cfg, conn, "openai", _continuation_spec("gpt-5"))
     assert set(sent["messages"][-2]["tool_calls"][0]) == {"id", "type", "function"}
 

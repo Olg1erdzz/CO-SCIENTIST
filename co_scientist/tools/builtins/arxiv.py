@@ -106,6 +106,7 @@ def _parse_atom(xml: str) -> list[dict[str, Any]]:
                 "year": published[:4] if published else None,
                 "pdf_url": pdf_url,
                 "abs_url": id_url,
+                "url": id_url,
                 "categories": categories,
             }
         )

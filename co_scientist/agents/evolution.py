@@ -229,6 +229,9 @@ class EvolutionAgent(BaseAgent):
             for c in record.get("citations", [])
             if isinstance(c, dict) and c.get("url")
         ]
+        from ..storage.literature_harvest import harvest_citations
+
+        await harvest_citations(self.deps.cfg, session_id, record.get("citations") or [])
 
         # Dedup: cheap nearest-neighbour query. Same pattern as Generation.
         try:

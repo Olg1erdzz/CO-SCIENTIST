@@ -1,18 +1,13 @@
-"""FastAPI web UI for the co-scientist.
+"""FastAPI application for the AI Co-Scientist research platform.
 
-One process per host: launching `co-scientist serve` runs both the API + UI
-and the worker pool — the queue is DB-backed so CLI `co-scientist run` in a
-separate terminal feeds tasks to whatever Supervisor is currently active.
-
-The UI is server-side Jinja2 + htmx for partial updates + SSE for live events.
-No JS build step. Pico.css for default styling.
+One process serves the UI, JSON API, SSE progress stream, and the Supervisor
+worker pool. User-supplied API keys stay in request headers and process memory.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging as stdlib_logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -20,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import BackgroundTasks, FastAPI, Form, Header, HTTPException, Query, Request
+from fastapi import FastAPI, Form, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -36,13 +31,21 @@ from ..storage import db as db_mod
 from ..storage.repos import events as events_repo
 from ..storage.repos import feedback as fb_repo
 from ..storage.repos import hypotheses as hyp_repo
-from ..storage.repos import reviews as rev_repo
 from ..storage.repos import sessions as sess_repo
-from ..storage.repos import transcripts as tx_repo
-from .demo_data import demo_snapshots, get_snapshot
+from .credentials import (
+    UserLLM,
+    apply_user_llm,
+    catalog,
+    llm_ready,
+    merge_user_llm,
+    parse_user_llm,
+    public_error,
+    redact_secrets,
+    sanitize_base_url,
+)
+from .llm_probe import test_user_llm
 from .protocol import adapt_event, history_events, overview_markdown, session_snapshot
-from .sanitize import render_markdown
-from .serialization import workbench_payload as serialize_workbench
+from .workspace import literature_payload, workspace_snapshot
 
 
 class NewSessionRequest(BaseModel):
@@ -53,6 +56,7 @@ class NewSessionRequest(BaseModel):
     n_initial: int = Field(default=3, ge=1, le=10)
     wall_clock_seconds: int | None = Field(default=None, ge=300)
     workflow_mode: Literal["general", "agent_rl"] = "general"
+    language: Literal["zh", "en"] | None = None
 
     @field_validator("goal", "preferences")
     @classmethod
@@ -70,10 +74,9 @@ class NewSessionRequest(BaseModel):
 log = get_logger("web")
 HERE = Path(__file__).parent
 TEMPLATES = Jinja2Templates(directory=HERE / "templates")
-
-
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or load_config()
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await db_mod.init_db(cfg)
@@ -83,40 +86,75 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        app.state.session_llm.clear()
 
     app = FastAPI(title="AI Co-Scientist", lifespan=lifespan)
     app.state.cfg = cfg
     app.state.background_runs: dict[str, asyncio.Task] = {}
+    app.state.session_llm: dict[str, UserLLM] = {}
 
-    # Static
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
-    # ----------------------------- pages ----------------------------- #
-
-    @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request) -> HTMLResponse:
+    def _spa(request: Request) -> HTMLResponse:
         return TEMPLATES.TemplateResponse(
             request,
-            "workbench.html",
+            "app.html",
             {
-                "snapshots": demo_snapshots(),
-                "initial_snapshot": get_snapshot(),
-                "workbench_payload": serialize_workbench(demo_snapshots()),
-                "new_session_defaults": {
-                    "budget_usd": cfg.run.budget_usd, "n_initial": 2,
-                    "wall_clock_seconds": 1800,
-                },
+                "defaults": {
+                    "budget_usd": cfg.run.budget_usd,
+                    "n_initial": 3,
+                    "wall_clock_seconds": min(cfg.run.wall_clock_seconds, 1800),
+                }
             },
         )
 
+    @app.get("/", response_class=HTMLResponse)
+    async def index(request: Request) -> HTMLResponse:
+        return _spa(request)
+
+    @app.get("/history", response_class=HTMLResponse)
+    async def history_page(request: Request) -> HTMLResponse:
+        return _spa(request)
+
+    @app.get("/settings", response_class=HTMLResponse)
+    async def settings_page(request: Request) -> HTMLResponse:
+        return _spa(request)
+
+    @app.get("/s/{session_id}", response_class=HTMLResponse)
+    async def session_page(request: Request, session_id: str) -> HTMLResponse:
+        return _spa(request)
+
+    @app.get("/s/{session_id}/literature", response_class=HTMLResponse)
+    async def session_literature_page(request: Request, session_id: str) -> HTMLResponse:
+        return _spa(request)
+
     @app.get("/sessions/new", include_in_schema=False)
     async def new_session_form() -> RedirectResponse:
-        return RedirectResponse(url="/?mode=live&new=1", status_code=303)
+        return RedirectResponse(url="/", status_code=303)
 
-    async def _launch_session(payload: NewSessionRequest) -> str:
+    def _reject_unsafe_base_url(request: Request, user: UserLLM) -> None:
+        raw_base = (request.headers.get("x-coscientist-base-url") or "").strip()
+        if not raw_base:
+            return
+        if sanitize_base_url(raw_base) is None:
+            raise HTTPException(status_code=400, detail="Base URL must be a public HTTPS endpoint")
+        if not user.api_key:
+            raise HTTPException(status_code=400, detail="A custom base URL requires your own API key")
+
+    def _session_cfg(session_id: str | None, user: UserLLM) -> Config:
+        stored = app.state.session_llm.get(session_id) if session_id else None
+        merged = merge_user_llm(user, stored)
+        if merged.provider or merged.model or merged.api_key or merged.base_url:
+            return apply_user_llm(cfg, merged)
+        return cfg
+
+    async def _launch_session(payload: NewSessionRequest, user: UserLLM) -> str:
         from ..agents.supervisor import Supervisor
 
-        sup_cfg = cfg.model_copy(deep=True)
+        if not llm_ready(cfg, user):
+            raise HTTPException(status_code=401, detail="Add an API key in Settings")
+
+        sup_cfg = apply_user_llm(cfg, user) if (user.provider or user.model or user.api_key or user.base_url) else cfg.model_copy(deep=True)
         budget_usd = payload.budget_usd if payload.budget_usd is not None else cfg.run.budget_usd
         wall_clock = payload.wall_clock_seconds if payload.wall_clock_seconds is not None else cfg.run.wall_clock_seconds
         sup_cfg.run.budget_usd = budget_usd
@@ -126,9 +164,17 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         try:
             prepared = await sup._create_session(
                 conn, payload.goal, payload.preferences or None, wall_clock, payload.workflow_mode,
+                language=payload.language,
             )
         finally:
             await conn.close()
+
+        app.state.session_llm[prepared.id] = UserLLM(
+            provider=user.provider or sup_cfg.llm.provider,
+            model=user.model or sup_cfg.models.generation,
+            api_key=user.api_key,
+            base_url=user.base_url,
+        )
 
         async def _run() -> None:
             try:
@@ -141,27 +187,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 raise
             except Exception as exc:
                 log.exception("background_run_failed", session_id=prepared.id)
-                # Persist the terminal state instead of leaving the UI stuck at running.
                 error_conn = await db_mod.connect(sup_cfg)
                 try:
                     await sess_repo.set_status(error_conn, prepared.id, "failed")
+                    error = redact_secrets(public_error(exc, user.api_key))
                     await events_repo.emit(
                         error_conn,
                         session_id=prepared.id,
                         task_id=None,
                         agent="supervisor",
                         event="session_failed",
-                        payload={"error": f"{type(exc).__name__}: {exc}"[:2000]},
+                        payload={"error": error},
                     )
-                    await GLOBAL_BUS.publish(
-                        prepared.id,
-                        "session_failed",
-                        {"error": f"{type(exc).__name__}: {exc}"[:2000]},
-                    )
+                    await GLOBAL_BUS.publish(prepared.id, "session_failed", {"error": error})
                 finally:
                     await error_conn.close()
 
-        return _start_background_run(prepared.id, _run)
+        _start_background_run(prepared.id, _run)
+        return prepared.id
 
     def _start_background_run(session_id: str, coro_factory) -> str:
         existing = app.state.background_runs.get(session_id)
@@ -173,14 +216,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return session_id
 
     @app.post("/api/sessions", status_code=201)
-    async def api_create_session(payload: NewSessionRequest) -> JSONResponse:
-        session_id = await _launch_session(payload)
+    async def api_create_session(request: Request, payload: NewSessionRequest) -> JSONResponse:
+        user = parse_user_llm(request)
+        _reject_unsafe_base_url(request, user)
+        session_id = await _launch_session(payload, user)
         return JSONResponse({"session_id": session_id, "status": "running"}, status_code=201)
 
     @app.post("/sessions/new")
     async def create_session(
         request: Request,
-        background_tasks: BackgroundTasks,
         goal: str = Form(...),
         preferences: str = Form(""),
         budget_usd: float = Form(cfg.run.budget_usd),
@@ -193,118 +237,59 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             n_initial=n_initial, wall_clock_seconds=wall_clock_seconds,
             workflow_mode=workflow_mode,
         )
-        session_id = await _launch_session(payload)
-        return RedirectResponse(url=f"/?mode=live&session_id={session_id}", status_code=303)
+        user = parse_user_llm(request)
+        _reject_unsafe_base_url(request, user)
+        session_id = await _launch_session(payload, user)
+        return RedirectResponse(url=f"/s/{session_id}", status_code=303)
 
-    @app.get("/sessions/{session_id}", response_class=HTMLResponse)
-    async def session_detail(request: Request, session_id: str) -> HTMLResponse:
-        conn = await db_mod.connect(cfg)
-        try:
-            session = await sess_repo.fetch(conn, session_id)
-            if session is None:
-                raise HTTPException(status_code=404, detail="session not found")
-            hyps = await hyp_repo.list_for_session(conn, session_id)
-            recent_matches = await _recent_matches(conn, session_id, limit=20)
-            usage = await tx_repo.usage_summary(conn, session_id)
-            return TEMPLATES.TemplateResponse(
-                request,
-                "session_detail.html",
-                {
-                    "session": session,
-                    "hypotheses": sorted(hyps, key=lambda h: -(h.elo or 0)),
-                    "recent_matches": recent_matches,
-                    "usage": usage,
-                    "experiments": _artifact_records(cfg, session_id, "experiment"),
-                    "assessments": _artifact_records(cfg, session_id, "result_assessment"),
-                },
-            )
-        finally:
-            await conn.close()
+    @app.get("/sessions/{session_id}", include_in_schema=False)
+    async def legacy_session(session_id: str) -> RedirectResponse:
+        return RedirectResponse(url=f"/s/{session_id}", status_code=303)
 
-    @app.get("/sessions/{session_id}/hypotheses/{hid}", response_class=HTMLResponse)
-    async def hypothesis_detail(request: Request, session_id: str, hid: str) -> HTMLResponse:
-        conn = await db_mod.connect(cfg)
-        try:
-            h = await hyp_repo.fetch(conn, hid)
-            session = await sess_repo.fetch(conn, session_id)
-            if h is None or session is None:
-                raise HTTPException(status_code=404, detail="not found")
-            reviews = await rev_repo.list_for_hypothesis(conn, hid)
-            return TEMPLATES.TemplateResponse(
-                request,
-                "hypothesis_detail.html",
-                {
-                    "session": session,
-                    "h": h,
-                    "reviews": reviews,
-                    "full_text_html": render_markdown(h.full_text or ""),
-                },
-            )
-        finally:
-            await conn.close()
+    @app.get("/sessions/{session_id}/hypotheses/{hid}", include_in_schema=False)
+    async def legacy_hypothesis(session_id: str, hid: str) -> RedirectResponse:
+        return RedirectResponse(url=f"/s/{session_id}?h={hid}", status_code=303)
 
-    @app.get("/sessions/{session_id}/overview", response_class=HTMLResponse)
-    async def session_overview(request: Request, session_id: str) -> HTMLResponse:
-        conn = await db_mod.connect(cfg)
-        try:
-            session = await sess_repo.fetch(conn, session_id)
-            if session is None or not session.final_overview:
-                raise HTTPException(
-                    status_code=404, detail="no final overview yet for this session"
-                )
-            # `final_overview` is written by the supervisor under
-            # `data_dir/artifacts/...` but is stored as a string in the DB.
-            # Resolve and confirm the path is still inside `data_dir` so a
-            # tampered row can't read arbitrary files.
-            base = cfg.data_dir.resolve()
-            try:
-                path = (cfg.data_dir / session.final_overview).resolve()
-                path.relative_to(base)
-            except (ValueError, OSError) as e:
-                log.error("overview_path_escape", session=session_id, err=str(e))
-                raise HTTPException(status_code=404, detail="overview unavailable") from e
-            if not path.is_file():
-                raise HTTPException(status_code=404, detail="overview missing on disk")
-            overview_md = path.read_text(encoding="utf-8")
-            return TEMPLATES.TemplateResponse(
-                request,
-                "overview.html",
-                {
-                    "session": session,
-                    "overview_html": render_markdown(overview_md),
-                    "overview_md": overview_md,
-                },
-            )
-        finally:
-            await conn.close()
+    @app.get("/sessions/{session_id}/overview", include_in_schema=False)
+    async def legacy_overview(session_id: str) -> RedirectResponse:
+        return RedirectResponse(url=f"/s/{session_id}?view=report", status_code=303)
 
-    # ----------------------------- API + SSE ----------------------------- #
+    @app.get("/api/llm")
+    async def api_llm() -> JSONResponse:
+        return JSONResponse(catalog(cfg))
 
-    @app.get("/api/sessions/{session_id}/metrics")
-    async def api_metrics(session_id: str) -> JSONResponse:
-        from ..obs.metrics import session_metrics_cached, to_dict
+    @app.post("/api/llm/test")
+    async def api_llm_test(request: Request) -> JSONResponse:
+        user = parse_user_llm(request)
+        _reject_unsafe_base_url(request, user)
+        if not user.api_key and not llm_ready(cfg, user):
+            raise HTTPException(status_code=401, detail="Add an API key in Settings")
+        result = await test_user_llm(cfg, user)
+        return JSONResponse(result, status_code=200 if result.get("ok") else 400)
 
-        conn = await db_mod.connect(cfg)
-        try:
-            m = await session_metrics_cached(conn, session_id)
-            return JSONResponse(to_dict(m))
-        finally:
-            await conn.close()
+    @app.get("/api/sessions")
+    async def api_sessions() -> JSONResponse:
+        return JSONResponse({"sessions": await _list_sessions(cfg)})
 
     @app.get("/api/sessions/{session_id}")
     async def api_session(session_id: str) -> JSONResponse:
         conn = await db_mod.connect(cfg)
         try:
-            s = await sess_repo.fetch(conn, session_id)
-            if s is None:
+            session = await sess_repo.fetch(conn, session_id)
+            if session is None:
                 raise HTTPException(status_code=404)
-            return JSONResponse(s.model_dump(mode="json"))
+            payload = session.model_dump(mode="json")
+            payload.pop("config_snapshot", None)
+            return JSONResponse(payload)
         finally:
             await conn.close()
 
-    @app.get("/api/sessions")
-    async def api_sessions() -> JSONResponse:
-        return JSONResponse({"sessions": await _list_sessions(cfg)})
+    @app.get("/api/sessions/{session_id}/workspace")
+    async def api_workspace(session_id: str) -> JSONResponse:
+        snapshot = await workspace_snapshot(cfg, session_id)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        return JSONResponse(snapshot)
 
     @app.get("/api/sessions/{session_id}/workbench")
     async def api_workbench(session_id: str) -> JSONResponse:
@@ -312,6 +297,28 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if snapshot is None:
             raise HTTPException(status_code=404, detail="session not found")
         return JSONResponse(snapshot)
+
+    @app.get("/api/sessions/{session_id}/literature")
+    async def api_literature(
+        session_id: str,
+        q: str = Query(default=""),
+        source: str = Query(default=""),
+    ) -> JSONResponse:
+        payload = await literature_payload(cfg, session_id, q, source)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        return JSONResponse(payload)
+
+    @app.get("/api/sessions/{session_id}/metrics")
+    async def api_metrics(session_id: str) -> JSONResponse:
+        from ..obs.metrics import session_metrics_cached, to_dict
+
+        conn = await db_mod.connect(cfg)
+        try:
+            metrics = await session_metrics_cached(conn, session_id)
+            return JSONResponse(to_dict(metrics))
+        finally:
+            await conn.close()
 
     @app.get("/api/sessions/{session_id}/report.md")
     async def api_report(session_id: str) -> PlainTextResponse:
@@ -329,6 +336,20 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             )
         finally:
             await conn.close()
+
+    @app.get("/api/sessions/{session_id}/export.json")
+    async def api_export_json(session_id: str) -> JSONResponse:
+        snapshot = await workspace_snapshot(cfg, session_id)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        snapshot.pop("report_html", None)
+        for hypothesis in snapshot.get("hypotheses", []):
+            hypothesis.pop("body_html", None)
+            hypothesis.pop("review_html", None)
+        return JSONResponse(
+            snapshot,
+            headers={"Content-Disposition": f'attachment; filename="co-scientist-{session_id}.json"'},
+        )
 
     @app.get("/api/sessions/{session_id}/events")
     async def api_events(
@@ -358,6 +379,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def api_pause(session_id: str) -> JSONResponse:
         conn = await db_mod.connect(cfg)
         try:
+            if await sess_repo.fetch(conn, session_id) is None:
+                raise HTTPException(status_code=404, detail="session not found")
             await sess_repo.set_status(conn, session_id, "paused")
             await GLOBAL_BUS.publish(session_id, "session_paused", {})
             return JSONResponse({"ok": True})
@@ -365,8 +388,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await conn.close()
 
     @app.post("/api/sessions/{session_id}/resume")
-    async def api_resume(session_id: str) -> JSONResponse:
+    async def api_resume(request: Request, session_id: str) -> JSONResponse:
         from ..agents.supervisor import Supervisor
+
+        user = parse_user_llm(request)
+        _reject_unsafe_base_url(request, user)
+        if user.api_key or user.provider or user.model or user.base_url:
+            stored = app.state.session_llm.get(session_id) or UserLLM()
+            app.state.session_llm[session_id] = merge_user_llm(user, stored)
 
         conn = await db_mod.connect(cfg)
         try:
@@ -377,9 +406,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         finally:
             await conn.close()
 
+        run_cfg = _session_cfg(session_id, user)
+
         async def _resume() -> None:
             try:
-                await Supervisor(cfg).run_session("", resume_session_id=session_id)
+                await Supervisor(run_cfg).run_session("", resume_session_id=session_id)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -387,7 +418,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 error_conn = await db_mod.connect(cfg)
                 try:
                     await sess_repo.set_status(error_conn, session_id, "failed")
-                    error = f"{type(exc).__name__}: {exc}"[:2000]
+                    error = redact_secrets(public_error(exc, user.api_key))
                     await events_repo.emit(
                         error_conn, session_id=session_id, task_id=None,
                         agent="supervisor", event="session_failed", payload={"error": error},
@@ -406,6 +437,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def api_abort(session_id: str) -> JSONResponse:
         conn = await db_mod.connect(cfg)
         try:
+            if await sess_repo.fetch(conn, session_id) is None:
+                raise HTTPException(status_code=404, detail="session not found")
             await sess_repo.set_status(conn, session_id, "aborted")
             await GLOBAL_BUS.publish(session_id, "session_aborted", {})
             return JSONResponse({"ok": True})
@@ -421,6 +454,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     ) -> JSONResponse:
         conn = await db_mod.connect(cfg)
         try:
+            if await sess_repo.fetch(conn, session_id) is None:
+                raise HTTPException(status_code=404, detail="session not found")
+            if target_id:
+                hypothesis = await hyp_repo.fetch(conn, target_id)
+                if hypothesis is None or hypothesis.session_id != session_id:
+                    raise HTTPException(status_code=404, detail="hypothesis not found")
             fb = SystemFeedback(
                 id=ids.feedback_id(), session_id=session_id,
                 created_at=datetime.now(UTC),
@@ -443,24 +482,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def health() -> JSONResponse:
         return JSONResponse({"ok": True})
 
-    # quiet uvicorn access spam during streaming
     stdlib_logging.getLogger("uvicorn.access").setLevel(stdlib_logging.WARNING)
     return app
-
-
-# ----------------------------- helpers ----------------------------- #
-
-
-def _artifact_records(cfg: Config, session_id: str, kind: str) -> list[dict[str, Any]]:
-    """Read experiment artifacts for display; these are plans, not results."""
-    root = cfg.session_artifact_dir(session_id) / kind
-    records = []
-    for path in sorted(root.glob("*.json"), reverse=True) if root.is_dir() else []:
-        try:
-            records.append(json.loads(path.read_text()))
-        except (OSError, json.JSONDecodeError):
-            continue
-    return records
 
 
 async def _list_sessions(cfg: Config) -> list[dict[str, Any]]:
@@ -470,6 +493,7 @@ async def _list_sessions(cfg: Config) -> list[dict[str, Any]]:
             """SELECT id, status, research_goal, created_at, updated_at,
                       budget_usd, budget_used_usd,
                       (SELECT COUNT(*) FROM hypotheses WHERE session_id = s.id) AS n_hyps,
+                      (SELECT COUNT(*) FROM literature WHERE session_id = s.id) AS n_papers,
                       (SELECT MAX(elo) FROM hypotheses WHERE session_id = s.id) AS top_elo
                  FROM sessions s
                  ORDER BY updated_at DESC LIMIT 50""",
@@ -477,16 +501,4 @@ async def _list_sessions(cfg: Config) -> list[dict[str, Any]]:
             rows = await cur.fetchall()
     finally:
         await conn.close()
-    return [dict(r) for r in rows]
-
-
-async def _recent_matches(conn, session_id: str, *, limit: int) -> list[dict[str, Any]]:
-    async with conn.execute(
-        """SELECT id, hyp_a, hyp_b, mode, winner, elo_a_after, elo_b_after, created_at
-              FROM tournament_matches
-             WHERE session_id=?
-             ORDER BY created_at DESC LIMIT ?""",
-        (session_id, limit),
-    ) as cur:
-        rows = await cur.fetchall()
     return [dict(r) for r in rows]

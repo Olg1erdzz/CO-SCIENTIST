@@ -5,6 +5,7 @@ from . import (  # noqa: F401
     events,
     feedback,
     hypotheses,
+    literature,
     reviews,
     sessions,
     spans,
