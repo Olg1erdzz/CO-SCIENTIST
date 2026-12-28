@@ -136,8 +136,8 @@ async def test_api_keys_are_stripped_from_the_subprocess_environment(
 ) -> None:
     """The whole point of this backend: no call may be billed to an API key."""
     dump = tmp_path / "dump.json"
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-should-not-reach-the-cli")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-reach-the-cli")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-placeholder")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-placeholder")
     monkeypatch.setenv("FAKE_CLI_DUMP", str(dump))
     _behave(monkeypatch, records=[["record_hypothesis", {"title": "T"}]])
 

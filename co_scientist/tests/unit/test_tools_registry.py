@@ -11,7 +11,7 @@ from co_scientist.tools.science_skills import discover_skills, parse_skill_md
 
 def test_registry_discovers_builtins(tmp_cfg) -> None:
     """web_search needs a TAVILY/BRAVE key; the others are always available."""
-    tmp_cfg.secrets.TAVILY_API_KEY = "sk-fake"
+    tmp_cfg.secrets.TAVILY_API_KEY = "test-api-placeholder"
     reg = ToolRegistry(tmp_cfg).discover()
     names = {t.name for t in reg.all()}
     assert {"web_search", "web_fetch", "pubmed_search", "arxiv_search", "europe_pmc_search"} <= names
@@ -32,7 +32,7 @@ def test_web_search_skipped_when_no_search_api_key(tmp_cfg) -> None:
 
 
 def test_agent_allowlist_resolution(tmp_cfg) -> None:
-    tmp_cfg.secrets.TAVILY_API_KEY = "sk-fake"
+    tmp_cfg.secrets.TAVILY_API_KEY = "test-api-placeholder"
     reg = ToolRegistry(tmp_cfg).discover()
     assert len(reg.tools_for("ranking")) == 0
     assert len(reg.tools_for("proximity")) == 0

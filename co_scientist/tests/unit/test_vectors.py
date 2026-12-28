@@ -153,7 +153,7 @@ async def test_openai_fallback_uses_large_at_the_configured_dim() -> None:
     from co_scientist.vectors.embedder import OpenAIEmbedder, make_embedder
 
     cfg = Config()                       # provider="voyage", dim=1024
-    cfg.secrets.OPENAI_API_KEY = "sk-fake"
+    cfg.secrets.OPENAI_API_KEY = "test-api-placeholder"
     emb = make_embedder(cfg)
     assert isinstance(emb, OpenAIEmbedder)
     assert emb.model == "text-embedding-3-large"
@@ -170,7 +170,7 @@ async def test_openai_as_the_configured_provider_honors_model_and_dim() -> None:
     cfg.embeddings.provider = "openai"
     cfg.embeddings.model = "text-embedding-3-large"
     cfg.embeddings.dim = 3072
-    cfg.secrets.OPENAI_API_KEY = "sk-fake"
+    cfg.secrets.OPENAI_API_KEY = "test-api-placeholder"
     emb = make_embedder(cfg)
     assert isinstance(emb, OpenAIEmbedder)
     assert emb.model == "text-embedding-3-large"

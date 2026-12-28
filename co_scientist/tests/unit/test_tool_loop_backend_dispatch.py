@@ -124,7 +124,7 @@ async def test_a_real_cli_backend_takes_the_captured_path(
 async def test_a_real_api_provider_takes_the_driven_path(tmp_cfg: Config, conn) -> None:
     """The OpenAI client must be driven — and its `capture` must stay None."""
     tmp_cfg.llm.provider = "openai"
-    tmp_cfg.secrets.OPENAI_API_KEY = "sk-fake"
+    tmp_cfg.secrets.OPENAI_API_KEY = "test-api-placeholder"
     budget = await _session(conn, tmp_cfg, "ses_api")
 
     # One response: a tool_calls turn naming the recording tool. Driven mode

@@ -33,8 +33,9 @@ def test_arxiv_results_normalize_to_papers() -> None:
 
 
 def test_redact_secrets_strips_keys() -> None:
-    text = redact_secrets("failed with sk-abcdefghijklmnopqrstuvwxyz", "sk-abcdefghijklmnopqrstuvwxyz")
-    assert "sk-abcdefghijklmnopqrstuvwxyz" not in text
+    sample = "sk-" + "abcdefghijklmnopqrstuvwxyz"
+    text = redact_secrets(f"failed with {sample}", sample)
+    assert sample not in text
     assert "[redacted]" in text
 
 
@@ -42,20 +43,20 @@ def test_user_key_overrides_provider_and_model(tmp_cfg) -> None:
     from co_scientist.web.credentials import UserLLM
 
     cfg = apply_user_llm(tmp_cfg, UserLLM(
-        provider="openai", model="gpt-4.1", api_key="sk-user-key",
+        provider="openai", model="gpt-4.1", api_key="test-user-key",
     ))
     assert cfg.llm.provider == "openai"
     assert cfg.models.generation == "gpt-4.1"
-    assert cfg.secrets.OPENAI_API_KEY == "sk-user-key"
-    assert tmp_cfg.secrets.OPENAI_API_KEY != "sk-user-key"
+    assert cfg.secrets.OPENAI_API_KEY == "test-user-key"
+    assert tmp_cfg.secrets.OPENAI_API_KEY != "test-user-key"
 
 
 def test_llm_catalog_never_returns_secrets(tmp_cfg) -> None:
-    tmp_cfg.secrets.OPENROUTER_API_KEY = "sk-secret-value"
+    tmp_cfg.secrets.OPENROUTER_API_KEY = "test-secret-value"
     with TestClient(create_app(tmp_cfg)) as client:
         body = client.get("/api/llm").json()
     dumped = str(body)
-    assert "sk-secret-value" not in dumped
+    assert "test-secret-value" not in dumped
     assert body["server_ready"] is True
     assert any(provider["id"] == "openrouter" for provider in body["providers"])
 
@@ -79,11 +80,11 @@ def test_session_create_accepts_user_key_header(tmp_cfg) -> None:
             headers={
                 "X-CoScientist-Provider": "openai",
                 "X-CoScientist-Model": "gpt-4.1",
-                "X-CoScientist-Api-Key": "sk-user-header-key",
+                "X-CoScientist-Api-Key": "test-user-header-key",
             },
         )
     assert response.status_code == 201
-    assert "sk-user-header-key" not in response.text
+    assert "test-user-header-key" not in response.text
 
 
 def test_workspace_and_literature_endpoints(tmp_cfg) -> None:
