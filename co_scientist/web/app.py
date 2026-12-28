@@ -1,12 +1,4 @@
-"""FastAPI web UI for the co-scientist.
-
-One process per host: launching `co-scientist serve` runs both the API + UI
-and the worker pool — the queue is DB-backed so CLI `co-scientist run` in a
-separate terminal feeds tasks to whatever Supervisor is currently active.
-
-The UI is server-side Jinja2 + htmx for partial updates + SSE for live events.
-No JS build step. Pico.css for default styling.
-"""
+"""FastAPI product server: auth, per-user history, research runs, and the SPA."""
 
 from __future__ import annotations
 
@@ -14,43 +6,105 @@ import asyncio
 import contextlib
 import json
 import logging as stdlib_logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import BackgroundTasks, FastAPI, Form, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+import httpx
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sse_starlette.sse import EventSourceResponse
 
 from .. import ids
+from ..auth.passwords import hash_password, verify_password
+from ..auth.secrets import decrypt_secret, encrypt_secret, key_hint
+from ..auth.tokens import new_token
 from ..config import Config, load_config
+from ..i18n import normalize_language
+from ..literature import persist_citations
 from ..logging import get_logger
-from ..models import SystemFeedback
 from ..orchestrator.events import GLOBAL_BUS
+from ..runtime import DEFAULT_MODELS, PROVIDERS, apply_user_llm, validate_base_url
 from ..storage import db as db_mod
 from ..storage.repos import events as events_repo
-from ..storage.repos import feedback as fb_repo
-from ..storage.repos import hypotheses as hyp_repo
-from ..storage.repos import reviews as rev_repo
+from ..storage.repos import papers as papers_repo
 from ..storage.repos import sessions as sess_repo
-from ..storage.repos import transcripts as tx_repo
-from .demo_data import demo_snapshots, get_snapshot
-from .protocol import adapt_event, history_events, overview_markdown, session_snapshot
-from .sanitize import render_markdown
-from .serialization import workbench_payload as serialize_workbench
+from ..storage.repos import users as users_repo
+from .protocol import adapt_event, history_events
+from .workspace import workspace_snapshot
+
+COOKIE = "cosci_session"
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+HERE = Path(__file__).parent
+SPA_DIR = HERE / "spa"
+log = get_logger("web")
 
 
-class NewSessionRequest(BaseModel):
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+    display_name: str = Field(default="", max_length=80)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        email = value.strip().lower()
+        if not EMAIL_RE.match(email):
+            raise ValueError("invalid email")
+        return email
+
+    @field_validator("display_name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        return value.strip()
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str
+    password: str
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class SettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: str
+    model: str = Field(min_length=1, max_length=200)
+    api_key: str | None = Field(default=None, max_length=400)
+    base_url: str | None = Field(default=None, max_length=400)
+
+    @field_validator("provider")
+    @classmethod
+    def known_provider(cls, value: str) -> str:
+        name = value.strip().lower()
+        if name not in PROVIDERS:
+            raise ValueError("unknown provider")
+        return name
+
+    @field_validator("model")
+    @classmethod
+    def strip_model(cls, value: str) -> str:
+        return value.strip()
+
+
+class NewRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     goal: str = Field(max_length=20000)
     preferences: str = Field(default="", max_length=20000)
+    language: Literal["zh", "en"] = "zh"
+    depth: Literal["brief", "standard", "deep"] = "standard"
+    sources: list[str] = Field(default_factory=lambda: ["arxiv", "semantic_scholar", "pubmed", "europe_pmc", "openalex"])
+    n_initial: int | None = Field(default=None, ge=1, le=10)
     budget_usd: float | None = Field(default=None, ge=1)
-    n_initial: int = Field(default=3, ge=1, le=10)
     wall_clock_seconds: int | None = Field(default=None, ge=300)
     workflow_mode: Literal["general", "agent_rl"] = "general"
 
@@ -67,13 +121,27 @@ class NewSessionRequest(BaseModel):
         return value
 
 
-log = get_logger("web")
-HERE = Path(__file__).parent
-TEMPLATES = Jinja2Templates(directory=HERE / "templates")
+class RenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=300)
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str) -> str:
+        title = value.strip()
+        if not title:
+            raise ValueError("title required")
+        return title
+
+
+class PinRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pinned: bool
 
 
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or load_config()
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await db_mod.init_db(cfg)
@@ -86,46 +154,109 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     app = FastAPI(title="AI Co-Scientist", lifespan=lifespan)
     app.state.cfg = cfg
-    app.state.background_runs: dict[str, asyncio.Task] = {}
+    app.state.background_runs = {}
 
-    # Static
-    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    def _cookie_kwargs() -> dict[str, Any]:
+        return {
+            "httponly": True,
+            "samesite": "lax",
+            "secure": False,
+            "path": "/",
+            "max_age": 60 * 60 * 24 * 30,
+        }
 
-    # ----------------------------- pages ----------------------------- #
+    async def current_user(request: Request) -> dict[str, Any]:
+        token = request.cookies.get(COOKIE)
+        if not token:
+            raise HTTPException(status_code=401, detail="authentication required")
+        conn = await db_mod.connect(cfg)
+        try:
+            row = await users_repo.fetch_user_by_token(conn, token)
+        finally:
+            await conn.close()
+        if row is None:
+            raise HTTPException(status_code=401, detail="authentication required")
+        return {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}
 
-    @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request) -> HTMLResponse:
-        return TEMPLATES.TemplateResponse(
-            request,
-            "workbench.html",
-            {
-                "snapshots": demo_snapshots(),
-                "initial_snapshot": get_snapshot(),
-                "workbench_payload": serialize_workbench(demo_snapshots()),
-                "new_session_defaults": {
-                    "budget_usd": cfg.run.budget_usd, "n_initial": 2,
-                    "wall_clock_seconds": 1800,
-                },
-            },
+    async def require_run(user_id: str, session_id: str) -> None:
+        conn = await db_mod.connect(cfg)
+        try:
+            if not await sess_repo.owned_by(conn, session_id, user_id):
+                raise HTTPException(status_code=404, detail="run not found")
+        finally:
+            await conn.close()
+
+    async def user_runtime(user_id: str) -> tuple[Config, dict[str, Any]]:
+        conn = await db_mod.connect(cfg)
+        try:
+            settings = await users_repo.fetch_settings(conn, user_id)
+        finally:
+            await conn.close()
+        if settings is None:
+            raise HTTPException(status_code=400, detail="model settings missing")
+        key = None
+        if settings["api_key_encrypted"]:
+            key = decrypt_secret(cfg.data_dir, settings["api_key_encrypted"])
+        public = {
+            "provider": settings["provider"],
+            "model": settings["model"],
+            "base_url": settings["base_url"],
+            "has_key": bool(key),
+            "key_hint": key_hint(key) if key else None,
+        }
+        runtime = apply_user_llm(
+            cfg,
+            provider=settings["provider"],
+            model=settings["model"],
+            api_key=key,
+            base_url=settings["base_url"],
         )
+        return runtime, public
 
-    @app.get("/sessions/new", include_in_schema=False)
-    async def new_session_form() -> RedirectResponse:
-        return RedirectResponse(url="/?mode=live&new=1", status_code=303)
+    def _start_background_run(session_id: str, coro_factory) -> str:
+        existing = app.state.background_runs.get(session_id)
+        if existing is not None and not existing.done():
+            return session_id
+        task = asyncio.create_task(coro_factory())
+        app.state.background_runs[session_id] = task
+        task.add_done_callback(lambda _: app.state.background_runs.pop(session_id, None))
+        return session_id
 
-    async def _launch_session(payload: NewSessionRequest) -> str:
+    async def _launch_run(user: dict[str, Any], payload: NewRunRequest) -> str:
         from ..agents.supervisor import Supervisor
 
-        sup_cfg = cfg.model_copy(deep=True)
-        budget_usd = payload.budget_usd if payload.budget_usd is not None else cfg.run.budget_usd
-        wall_clock = payload.wall_clock_seconds if payload.wall_clock_seconds is not None else cfg.run.wall_clock_seconds
-        sup_cfg.run.budget_usd = budget_usd
-        sup_cfg.run.wall_clock_seconds = wall_clock
-        sup = Supervisor(sup_cfg)
-        conn = await db_mod.connect(sup_cfg)
+        runtime, public = await user_runtime(user["id"])
+        if not public["has_key"] and public["provider"] != "openai_compatible":
+            raise HTTPException(status_code=400, detail="api key required")
+        n_initial = payload.n_initial or {"brief": 2, "standard": 3, "deep": 5}[payload.depth]
+        wall_clock = payload.wall_clock_seconds or {"brief": 900, "standard": 1800, "deep": 3600}[payload.depth]
+        budget = payload.budget_usd if payload.budget_usd is not None else runtime.run.budget_usd
+        runtime.run.budget_usd = budget
+        runtime.run.wall_clock_seconds = wall_clock
+        language = normalize_language(payload.language)
+        sup = Supervisor(runtime)
+        conn = await db_mod.connect(runtime)
         try:
             prepared = await sup._create_session(
                 conn, payload.goal, payload.preferences or None, wall_clock, payload.workflow_mode,
+            )
+            snapshot = dict(prepared.config_snapshot)
+            snapshot["ui_language"] = language
+            snapshot["literature_sources"] = payload.sources
+            await conn.execute(
+                "UPDATE sessions SET config_snapshot=? WHERE id=?",
+                (json.dumps(snapshot), prepared.id),
+            )
+            await conn.commit()
+            await sess_repo.attach_owner(
+                conn,
+                prepared.id,
+                user_id=user["id"],
+                title=payload.goal[:180],
+                language=language,
+                provider=public["provider"],
+                model=public["model"],
+                literature_sources=payload.sources,
             )
         finally:
             await conn.close()
@@ -133,16 +264,29 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         async def _run() -> None:
             try:
                 await sup.run_session(
-                    goal=payload.goal, preferences_text=payload.preferences or None,
-                    n_initial=payload.n_initial, wall_clock_seconds=wall_clock,
-                    workflow_mode=payload.workflow_mode, session_id=prepared.id,
+                    goal=payload.goal,
+                    preferences_text=payload.preferences or None,
+                    n_initial=n_initial,
+                    wall_clock_seconds=wall_clock,
+                    workflow_mode=payload.workflow_mode,
+                    session_id=prepared.id,
                 )
+                done = await db_mod.connect(runtime)
+                try:
+                    snap = await workspace_snapshot(runtime, prepared.id)
+                    if snap:
+                        citations: list[dict[str, Any]] = []
+                        for hyp in snap["hypotheses"]:
+                            citations.extend(hyp.get("citations") or [])
+                        await persist_citations(done, prepared.id, citations)
+                        await sess_repo.set_stage(done, prepared.id, snap["stage"])
+                finally:
+                    await done.close()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 log.exception("background_run_failed", session_id=prepared.id)
-                # Persist the terminal state instead of leaving the UI stuck at running.
-                error_conn = await db_mod.connect(sup_cfg)
+                error_conn = await db_mod.connect(runtime)
                 try:
                     await sess_repo.set_status(error_conn, prepared.id, "failed")
                     await events_repo.emit(
@@ -163,330 +307,339 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
         return _start_background_run(prepared.id, _run)
 
-    def _start_background_run(session_id: str, coro_factory) -> str:
-        existing = app.state.background_runs.get(session_id)
-        if existing is not None and not existing.done():
-            return session_id
-        task = asyncio.create_task(coro_factory())
-        app.state.background_runs[session_id] = task
-        task.add_done_callback(lambda _: app.state.background_runs.pop(session_id, None))
-        return session_id
-
-    @app.post("/api/sessions", status_code=201)
-    async def api_create_session(payload: NewSessionRequest) -> JSONResponse:
-        session_id = await _launch_session(payload)
-        return JSONResponse({"session_id": session_id, "status": "running"}, status_code=201)
-
-    @app.post("/sessions/new")
-    async def create_session(
-        request: Request,
-        background_tasks: BackgroundTasks,
-        goal: str = Form(...),
-        preferences: str = Form(""),
-        budget_usd: float = Form(cfg.run.budget_usd),
-        n_initial: int = Form(3),
-        wall_clock_seconds: int = Form(cfg.run.wall_clock_seconds),
-        workflow_mode: str = Form("general"),
-    ) -> RedirectResponse:
-        payload = NewSessionRequest(
-            goal=goal, preferences=preferences, budget_usd=budget_usd,
-            n_initial=n_initial, wall_clock_seconds=wall_clock_seconds,
-            workflow_mode=workflow_mode,
-        )
-        session_id = await _launch_session(payload)
-        return RedirectResponse(url=f"/?mode=live&session_id={session_id}", status_code=303)
-
-    @app.get("/sessions/{session_id}", response_class=HTMLResponse)
-    async def session_detail(request: Request, session_id: str) -> HTMLResponse:
+    @app.post("/api/auth/register")
+    async def register(payload: RegisterRequest, response: Response) -> dict[str, Any]:
         conn = await db_mod.connect(cfg)
         try:
-            session = await sess_repo.fetch(conn, session_id)
-            if session is None:
-                raise HTTPException(status_code=404, detail="session not found")
-            hyps = await hyp_repo.list_for_session(conn, session_id)
-            recent_matches = await _recent_matches(conn, session_id, limit=20)
-            usage = await tx_repo.usage_summary(conn, session_id)
-            return TEMPLATES.TemplateResponse(
-                request,
-                "session_detail.html",
-                {
-                    "session": session,
-                    "hypotheses": sorted(hyps, key=lambda h: -(h.elo or 0)),
-                    "recent_matches": recent_matches,
-                    "usage": usage,
-                    "experiments": _artifact_records(cfg, session_id, "experiment"),
-                    "assessments": _artifact_records(cfg, session_id, "result_assessment"),
-                },
+            if await users_repo.fetch_user_by_email(conn, payload.email):
+                raise HTTPException(status_code=409, detail="email already registered")
+            uid = ids.user_id()
+            name = payload.display_name or payload.email.split("@", 1)[0]
+            await users_repo.insert_user(
+                conn,
+                user_id=uid,
+                email=payload.email,
+                password_hash=hash_password(payload.password),
+                display_name=name,
+            )
+            token = new_token()
+            await users_repo.insert_auth_session(
+                conn, session_id=ids.auth_session_id(), user_id=uid, token=token
             )
         finally:
             await conn.close()
+        response.set_cookie(COOKIE, token, **_cookie_kwargs())
+        return {"id": uid, "email": payload.email, "display_name": name}
 
-    @app.get("/sessions/{session_id}/hypotheses/{hid}", response_class=HTMLResponse)
-    async def hypothesis_detail(request: Request, session_id: str, hid: str) -> HTMLResponse:
+    @app.post("/api/auth/login")
+    async def login(payload: LoginRequest, response: Response) -> dict[str, Any]:
         conn = await db_mod.connect(cfg)
         try:
-            h = await hyp_repo.fetch(conn, hid)
-            session = await sess_repo.fetch(conn, session_id)
-            if h is None or session is None:
-                raise HTTPException(status_code=404, detail="not found")
-            reviews = await rev_repo.list_for_hypothesis(conn, hid)
-            return TEMPLATES.TemplateResponse(
-                request,
-                "hypothesis_detail.html",
-                {
-                    "session": session,
-                    "h": h,
-                    "reviews": reviews,
-                    "full_text_html": render_markdown(h.full_text or ""),
-                },
+            row = await users_repo.fetch_user_by_email(conn, payload.email)
+            if row is None or not verify_password(payload.password, row["password_hash"]):
+                raise HTTPException(status_code=401, detail="invalid credentials")
+            token = new_token()
+            await users_repo.insert_auth_session(
+                conn, session_id=ids.auth_session_id(), user_id=row["id"], token=token
             )
+            user = {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}
         finally:
             await conn.close()
+        response.set_cookie(COOKIE, token, **_cookie_kwargs())
+        return user
 
-    @app.get("/sessions/{session_id}/overview", response_class=HTMLResponse)
-    async def session_overview(request: Request, session_id: str) -> HTMLResponse:
-        conn = await db_mod.connect(cfg)
-        try:
-            session = await sess_repo.fetch(conn, session_id)
-            if session is None or not session.final_overview:
-                raise HTTPException(
-                    status_code=404, detail="no final overview yet for this session"
-                )
-            # `final_overview` is written by the supervisor under
-            # `data_dir/artifacts/...` but is stored as a string in the DB.
-            # Resolve and confirm the path is still inside `data_dir` so a
-            # tampered row can't read arbitrary files.
-            base = cfg.data_dir.resolve()
+    @app.post("/api/auth/logout")
+    async def logout(request: Request, response: Response) -> dict[str, bool]:
+        token = request.cookies.get(COOKIE)
+        if token:
+            conn = await db_mod.connect(cfg)
             try:
-                path = (cfg.data_dir / session.final_overview).resolve()
-                path.relative_to(base)
-            except (ValueError, OSError) as e:
-                log.error("overview_path_escape", session=session_id, err=str(e))
-                raise HTTPException(status_code=404, detail="overview unavailable") from e
-            if not path.is_file():
-                raise HTTPException(status_code=404, detail="overview missing on disk")
-            overview_md = path.read_text(encoding="utf-8")
-            return TEMPLATES.TemplateResponse(
-                request,
-                "overview.html",
-                {
-                    "session": session,
-                    "overview_html": render_markdown(overview_md),
-                    "overview_md": overview_md,
-                },
+                await users_repo.delete_auth_session(conn, token)
+            finally:
+                await conn.close()
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/api/auth/me")
+    async def me(request: Request) -> dict[str, Any]:
+        return await current_user(request)
+
+    @app.get("/api/settings")
+    async def get_settings(request: Request) -> dict[str, Any]:
+        user = await current_user(request)
+        _, public = await user_runtime(user["id"])
+        public["providers"] = list(PROVIDERS)
+        public["default_models"] = DEFAULT_MODELS
+        return public
+
+    @app.put("/api/settings")
+    async def put_settings(payload: SettingsRequest, request: Request) -> dict[str, Any]:
+        user = await current_user(request)
+        base_url = None
+        if payload.base_url:
+            try:
+                base_url = validate_base_url(payload.base_url)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        encrypted = None
+        keep = payload.api_key is None or payload.api_key.strip() == ""
+        if payload.api_key and payload.api_key.strip():
+            encrypted = encrypt_secret(cfg.data_dir, payload.api_key.strip())
+        conn = await db_mod.connect(cfg)
+        try:
+            await users_repo.upsert_settings(
+                conn,
+                user_id=user["id"],
+                provider=payload.provider,
+                model=payload.model,
+                api_key_encrypted=encrypted,
+                base_url=base_url,
+                keep_existing_key=keep,
             )
         finally:
             await conn.close()
+        _, public = await user_runtime(user["id"])
+        return public
 
-    # ----------------------------- API + SSE ----------------------------- #
-
-    @app.get("/api/sessions/{session_id}/metrics")
-    async def api_metrics(session_id: str) -> JSONResponse:
-        from ..obs.metrics import session_metrics_cached, to_dict
-
+    @app.post("/api/settings/clear-key")
+    async def clear_key(request: Request) -> dict[str, Any]:
+        user = await current_user(request)
         conn = await db_mod.connect(cfg)
         try:
-            m = await session_metrics_cached(conn, session_id)
-            return JSONResponse(to_dict(m))
+            await users_repo.clear_api_key(conn, user["id"])
         finally:
             await conn.close()
+        _, public = await user_runtime(user["id"])
+        return public
 
-    @app.get("/api/sessions/{session_id}")
-    async def api_session(session_id: str) -> JSONResponse:
+    @app.post("/api/settings/test")
+    async def test_settings(request: Request) -> dict[str, Any]:
+        user = await current_user(request)
+        runtime, public = await user_runtime(user["id"])
+        if not public["has_key"]:
+            raise HTTPException(status_code=400, detail="api key required")
+        ok, detail = await _probe_provider(runtime, public)
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        return {"ok": True}
+
+    @app.get("/api/runs")
+    async def list_runs(
+        request: Request,
+        q: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+        pinned: bool | None = Query(default=None),
+    ) -> dict[str, Any]:
+        user = await current_user(request)
         conn = await db_mod.connect(cfg)
         try:
-            s = await sess_repo.fetch(conn, session_id)
-            if s is None:
-                raise HTTPException(status_code=404)
-            return JSONResponse(s.model_dump(mode="json"))
+            runs = await sess_repo.list_for_user(
+                conn, user["id"], query=q, status=status, pinned=pinned
+            )
         finally:
             await conn.close()
+        return {"runs": runs}
 
-    @app.get("/api/sessions")
-    async def api_sessions() -> JSONResponse:
-        return JSONResponse({"sessions": await _list_sessions(cfg)})
+    @app.post("/api/runs", status_code=201)
+    @app.post("/api/sessions", status_code=201)
+    async def create_run(payload: NewRunRequest, request: Request) -> JSONResponse:
+        user = await current_user(request)
+        session_id = await _launch_run(user, payload)
+        return JSONResponse({"id": session_id, "session_id": session_id, "status": "running"}, status_code=201)
 
-    @app.get("/api/sessions/{session_id}/workbench")
-    async def api_workbench(session_id: str) -> JSONResponse:
-        snapshot = await session_snapshot(cfg, session_id)
+    @app.get("/api/runs/{session_id}")
+    async def get_run(session_id: str, request: Request) -> dict[str, Any]:
+        user = await current_user(request)
+        await require_run(user["id"], session_id)
+        snapshot = await workspace_snapshot(cfg, session_id)
         if snapshot is None:
-            raise HTTPException(status_code=404, detail="session not found")
-        return JSONResponse(snapshot)
+            raise HTTPException(status_code=404, detail="run not found")
+        return snapshot
 
-    @app.get("/api/sessions/{session_id}/report.md")
-    async def api_report(session_id: str) -> PlainTextResponse:
+    @app.patch("/api/runs/{session_id}")
+    async def rename_run(session_id: str, payload: RenameRequest, request: Request) -> dict[str, Any]:
+        user = await current_user(request)
+        await require_run(user["id"], session_id)
         conn = await db_mod.connect(cfg)
         try:
-            session = await sess_repo.fetch(conn, session_id)
-            if session is None:
-                raise HTTPException(status_code=404, detail="session not found")
-            markdown = overview_markdown(cfg, session)
-            if markdown is None:
-                raise HTTPException(status_code=404, detail="final report unavailable")
-            return PlainTextResponse(
-                markdown, media_type="text/markdown; charset=utf-8",
-                headers={"Content-Disposition": f'attachment; filename="co-scientist-{session_id}.md"'},
+            await sess_repo.rename(conn, session_id, payload.title)
+        finally:
+            await conn.close()
+        return {"ok": True, "title": payload.title}
+
+    @app.post("/api/runs/{session_id}/pin")
+    async def pin_run(session_id: str, payload: PinRequest, request: Request) -> dict[str, Any]:
+        user = await current_user(request)
+        await require_run(user["id"], session_id)
+        conn = await db_mod.connect(cfg)
+        try:
+            await sess_repo.set_pinned(conn, session_id, payload.pinned)
+        finally:
+            await conn.close()
+        return {"ok": True, "pinned": payload.pinned}
+
+    @app.delete("/api/runs/{session_id}")
+    async def delete_run(session_id: str, request: Request) -> dict[str, bool]:
+        user = await current_user(request)
+        await require_run(user["id"], session_id)
+        task = app.state.background_runs.get(session_id)
+        if task is not None:
+            task.cancel()
+        conn = await db_mod.connect(cfg)
+        try:
+            await sess_repo.delete_session(conn, session_id)
+        finally:
+            await conn.close()
+        return {"ok": True}
+
+    @app.get("/api/runs/{session_id}/papers")
+    async def list_papers(
+        session_id: str,
+        request: Request,
+        q: str | None = Query(default=None),
+        source: str | None = Query(default=None),
+        sort: str = Query(default="relevance"),
+    ) -> dict[str, Any]:
+        user = await current_user(request)
+        await require_run(user["id"], session_id)
+        conn = await db_mod.connect(cfg)
+        try:
+            papers = await papers_repo.list_for_session(
+                conn, session_id, query=q, source=source, sort=sort
             )
         finally:
             await conn.close()
+        return {"papers": papers}
 
+    @app.get("/api/runs/{session_id}/export")
+    async def export_run(
+        session_id: str,
+        request: Request,
+        format: Literal["markdown", "json", "bibtex"] = Query(default="markdown"),
+    ) -> Response:
+        user = await current_user(request)
+        await require_run(user["id"], session_id)
+        snapshot = await workspace_snapshot(cfg, session_id)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        if format == "json":
+            body = json.dumps(snapshot, ensure_ascii=False, indent=2)
+            return Response(
+                body,
+                media_type="application/json; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{session_id}.json"'},
+            )
+        if format == "bibtex":
+            body = "\n\n".join(papers_repo.to_bibtex(p) for p in snapshot["papers"])
+            return PlainTextResponse(
+                body or "% no papers\n",
+                media_type="application/x-bibtex; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{session_id}.bib"'},
+            )
+        markdown = snapshot.get("report_markdown") or _markdown_export(snapshot)
+        return PlainTextResponse(
+            markdown,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{session_id}.md"'},
+        )
+
+    @app.get("/api/runs/{session_id}/events")
     @app.get("/api/sessions/{session_id}/events")
-    async def api_events(
-        session_id: str, after: str | None = Query(default=None),
-        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
-    ) -> EventSourceResponse:
-        cursor = after or last_event_id
+    async def api_events(session_id: str, request: Request) -> EventSourceResponse:
+        user = await current_user(request)
+        await require_run(user["id"], session_id)
         conn = await db_mod.connect(cfg)
         try:
-            if await sess_repo.fetch(conn, session_id) is None:
-                raise HTTPException(status_code=404, detail="session not found")
             history = await events_repo.recent(conn, session_id, limit=100)
         finally:
             await conn.close()
 
         async def _stream() -> AsyncIterator[dict[str, Any]]:
-            for event in history_events(history, cursor):
+            for event in history_events(history, None):
                 yield event
-            async with contextlib.aclosing(GLOBAL_BUS.subscribe(session_id)) as gen:
+            async with contextlib.aclosing(GLOBAL_BUS.subscribe(session_id)) as gen:  # type: ignore[type-var]
                 async for native in gen:
                     for event in adapt_event(native):
                         yield event
 
         return EventSourceResponse(_stream(), ping=15)
 
-    @app.post("/api/sessions/{session_id}/pause")
-    async def api_pause(session_id: str) -> JSONResponse:
-        conn = await db_mod.connect(cfg)
-        try:
-            await sess_repo.set_status(conn, session_id, "paused")
-            await GLOBAL_BUS.publish(session_id, "session_paused", {})
-            return JSONResponse({"ok": True})
-        finally:
-            await conn.close()
+    @app.get("/api/sessions/{session_id}")
+    async def legacy_session(session_id: str, request: Request) -> dict[str, Any]:
+        return await get_run(session_id, request)
 
-    @app.post("/api/sessions/{session_id}/resume")
-    async def api_resume(session_id: str) -> JSONResponse:
-        from ..agents.supervisor import Supervisor
-
-        conn = await db_mod.connect(cfg)
-        try:
-            session = await sess_repo.fetch(conn, session_id)
-            if session is None:
-                raise HTTPException(status_code=404, detail="session not found")
-            await sess_repo.set_status(conn, session_id, "running")
-        finally:
-            await conn.close()
-
-        async def _resume() -> None:
-            try:
-                await Supervisor(cfg).run_session("", resume_session_id=session_id)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.exception("background_resume_failed", session_id=session_id)
-                error_conn = await db_mod.connect(cfg)
-                try:
-                    await sess_repo.set_status(error_conn, session_id, "failed")
-                    error = f"{type(exc).__name__}: {exc}"[:2000]
-                    await events_repo.emit(
-                        error_conn, session_id=session_id, task_id=None,
-                        agent="supervisor", event="session_failed", payload={"error": error},
-                    )
-                    await GLOBAL_BUS.publish(session_id, "session_failed", {"error": error})
-                finally:
-                    await error_conn.close()
-
-        existing = app.state.background_runs.get(session_id)
-        started = existing is None or existing.done()
-        _start_background_run(session_id, _resume)
-        await GLOBAL_BUS.publish(session_id, "session_resumed", {})
-        return JSONResponse({"ok": True, "worker_started": started})
-
-    @app.post("/api/sessions/{session_id}/abort")
-    async def api_abort(session_id: str) -> JSONResponse:
-        conn = await db_mod.connect(cfg)
-        try:
-            await sess_repo.set_status(conn, session_id, "aborted")
-            await GLOBAL_BUS.publish(session_id, "session_aborted", {})
-            return JSONResponse({"ok": True})
-        finally:
-            await conn.close()
-
-    @app.post("/api/sessions/{session_id}/feedback")
-    async def api_feedback(
-        session_id: str,
-        text: str = Form(...),
-        kind: str = Form("directive"),
-        target_id: str = Form(""),
-    ) -> JSONResponse:
-        conn = await db_mod.connect(cfg)
-        try:
-            fb = SystemFeedback(
-                id=ids.feedback_id(), session_id=session_id,
-                created_at=datetime.now(UTC),
-                source="human", kind=kind,
-                target_id=target_id or None, text=text, active=True,
-            )
-            await fb_repo.insert(conn, fb)
-            if kind == "pin" and target_id:
-                await hyp_repo.set_state(conn, target_id, "pinned")
-            elif kind == "rejection" and target_id:
-                await hyp_repo.set_state(conn, target_id, "rejected")
-            await GLOBAL_BUS.publish(session_id, "human_feedback", {
-                "kind": kind, "target_id": target_id or None, "text": text[:200],
-            })
-            return JSONResponse({"ok": True, "feedback_id": fb.id})
-        finally:
-            await conn.close()
+    @app.get("/api/sessions")
+    async def legacy_sessions(request: Request) -> dict[str, Any]:
+        payload = await list_runs(request)
+        return {"sessions": payload["runs"]}
 
     @app.get("/healthz")
     async def health() -> JSONResponse:
         return JSONResponse({"ok": True})
 
-    # quiet uvicorn access spam during streaming
+    if (SPA_DIR / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=SPA_DIR / "assets"), name="assets")
+    if (SPA_DIR / "fonts").is_dir():
+        app.mount("/fonts", StaticFiles(directory=SPA_DIR / "fonts"), name="fonts")
+
+    @app.get("/{full_path:path}")
+    async def spa(full_path: str) -> Response:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="not found")
+        index = SPA_DIR / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        return HTMLResponse("<!doctype html><title>Co-Scientist</title><p>Frontend build missing.</p>", status_code=503)
+
     stdlib_logging.getLogger("uvicorn.access").setLevel(stdlib_logging.WARNING)
     return app
 
 
-# ----------------------------- helpers ----------------------------- #
+def _markdown_export(snapshot: dict[str, Any]) -> str:
+    lines = [f"# {snapshot['title']}", "", snapshot["goal"], ""]
+    for hyp in snapshot["hypotheses"]:
+        lines.extend(
+            [
+                f"## {hyp['rank']}. {hyp['title']}",
+                "",
+                hyp["statement"],
+                "",
+                hyp.get("mechanism") or "",
+                "",
+            ]
+        )
+    return "\n".join(lines).strip() + "\n"
 
 
-def _artifact_records(cfg: Config, session_id: str, kind: str) -> list[dict[str, Any]]:
-    """Read experiment artifacts for display; these are plans, not results."""
-    root = cfg.session_artifact_dir(session_id) / kind
-    records = []
-    for path in sorted(root.glob("*.json"), reverse=True) if root.is_dir() else []:
-        try:
-            records.append(json.loads(path.read_text()))
-        except (OSError, json.JSONDecodeError):
-            continue
-    return records
-
-
-async def _list_sessions(cfg: Config) -> list[dict[str, Any]]:
-    conn = await db_mod.connect(cfg)
+async def _probe_provider(cfg: Config, public: dict[str, Any]) -> tuple[bool, str]:
+    provider = public["provider"]
+    key = None
+    if provider == "anthropic":
+        key = cfg.secrets.ANTHROPIC_API_KEY
+        url = "https://api.anthropic.com/v1/models"
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    elif provider == "gemini":
+        key = cfg.secrets.GEMINI_API_KEY
+        url = "https://generativelanguage.googleapis.com/v1beta/openai/models"
+        headers = {"Authorization": f"Bearer {key}"}
+    elif provider == "deepseek":
+        key = cfg.secrets.DEEPSEEK_API_KEY
+        url = "https://api.deepseek.com/models"
+        headers = {"Authorization": f"Bearer {key}"}
+    elif provider == "openrouter":
+        key = cfg.secrets.OPENROUTER_API_KEY
+        url = "https://openrouter.ai/api/v1/models"
+        headers = {"Authorization": f"Bearer {key}"}
+    else:
+        key = cfg.secrets.OPENAI_API_KEY
+        base = (cfg.llm.openai.base_url or "https://api.openai.com/v1").rstrip("/")
+        url = f"{base}/models"
+        headers = {"Authorization": f"Bearer {key}"}
     try:
-        async with conn.execute(
-            """SELECT id, status, research_goal, created_at, updated_at,
-                      budget_usd, budget_used_usd,
-                      (SELECT COUNT(*) FROM hypotheses WHERE session_id = s.id) AS n_hyps,
-                      (SELECT MAX(elo) FROM hypotheses WHERE session_id = s.id) AS top_elo
-                 FROM sessions s
-                 ORDER BY updated_at DESC LIMIT 50""",
-        ) as cur:
-            rows = await cur.fetchall()
-    finally:
-        await conn.close()
-    return [dict(r) for r in rows]
-
-
-async def _recent_matches(conn, session_id: str, *, limit: int) -> list[dict[str, Any]]:
-    async with conn.execute(
-        """SELECT id, hyp_a, hyp_b, mode, winner, elo_a_after, elo_b_after, created_at
-              FROM tournament_matches
-             WHERE session_id=?
-             ORDER BY created_at DESC LIMIT ?""",
-        (session_id, limit),
-    ) as cur:
-        rows = await cur.fetchall()
-    return [dict(r) for r in rows]
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            response = await client.get(url, headers=headers)
+        if response.status_code >= 400:
+            return False, "provider rejected the key"
+        return True, "ok"
+    except httpx.HTTPError:
+        return False, "provider unreachable"

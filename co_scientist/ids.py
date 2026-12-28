@@ -38,6 +38,18 @@ def feedback_id() -> str:
     return f"fb_{_ulid()}"
 
 
+def user_id() -> str:
+    return f"usr_{_ulid()}"
+
+
+def auth_session_id() -> str:
+    return f"aus_{_ulid()}"
+
+
+def paper_id() -> str:
+    return f"pap_{_ulid()}"
+
+
 def span_id() -> str:
     return f"spn_{_ulid()}"
 

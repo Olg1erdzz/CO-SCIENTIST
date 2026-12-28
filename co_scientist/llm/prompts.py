@@ -57,7 +57,11 @@ def render(template_key: str, **variables: Any) -> str:
     if template_key not in TEMPLATES:
         raise KeyError(f"unknown prompt template: {template_key!r}")
     template = _env().get_template(TEMPLATES[template_key])
-    return template.render(**variables)
+    rendered = template.render(**variables)
+    from ..i18n import language_instruction
+
+    language = variables.get("language")
+    return rendered.rstrip() + "\n\n" + language_instruction(language) + "\n"
 
 
 def list_templates() -> list[str]:
