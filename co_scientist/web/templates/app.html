@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -9,6 +9,12 @@
     <link rel="preload" href="{{ url_for('static', path='fonts/inter-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="{{ url_for('static', path='fonts/newsreader-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}">
+    <script>
+        try {
+            const lang = localStorage.getItem("co-scientist-lang");
+            document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+        } catch (_) {}
+    </script>
     <script id="app-defaults" type="application/json">{{ defaults | tojson }}</script>
     <script src="{{ url_for('static', path='app.js') }}" defer></script>
 </head>
@@ -16,33 +22,37 @@
     <header class="topbar">
         <a class="brand" href="/">Co-Scientist</a>
         <nav class="topnav">
-            <a href="/history" data-nav="history">History</a>
-            <a href="/settings" data-nav="settings">Settings</a>
+            <a href="/history" data-nav="history" data-i18n="history">历史</a>
+            <a href="/settings" data-nav="settings" data-i18n="settings">设置</a>
+            <div class="lang-toggle" role="group" aria-label="Language">
+                <button type="button" data-lang="zh" aria-pressed="true">中文</button>
+                <button type="button" data-lang="en" aria-pressed="false">EN</button>
+            </div>
         </nav>
     </header>
 
     <main id="app" class="app">
         <section id="view-home" class="view" hidden>
             <form id="goal-form" class="goal-form">
-                <textarea id="goal" name="goal" rows="5" maxlength="20000" required placeholder="What do you want to investigate?"></textarea>
+                <textarea id="goal" name="goal" rows="5" maxlength="20000" required placeholder="你想研究什么？" data-i18n-placeholder="goalPlaceholder"></textarea>
                 <details class="optional">
-                    <summary>Options</summary>
-                    <textarea id="preferences" name="preferences" rows="3" maxlength="20000" placeholder="Constraints or context"></textarea>
+                    <summary data-i18n="options">选项</summary>
+                    <textarea id="preferences" name="preferences" rows="3" maxlength="20000" placeholder="约束或背景" data-i18n-placeholder="preferencesPlaceholder"></textarea>
                     <div class="option-grid">
-                        <label>Hypotheses <input id="n-initial" type="number" min="1" max="10" value="{{ defaults.n_initial }}"></label>
-                        <label>Minutes <input id="minutes" type="number" min="5" value="{{ (defaults.wall_clock_seconds / 60)|int }}"></label>
-                        <label>Budget <input id="budget" type="number" min="1" step="0.5" value="{{ defaults.budget_usd }}"></label>
-                        <label>Workflow
+                        <label><span data-i18n="hypotheses">假设数量</span> <input id="n-initial" type="number" min="1" max="10" value="{{ defaults.n_initial }}"></label>
+                        <label><span data-i18n="minutes">时长（分钟）</span> <input id="minutes" type="number" min="5" value="{{ (defaults.wall_clock_seconds / 60)|int }}"></label>
+                        <label><span data-i18n="budget">预算</span> <input id="budget" type="number" min="1" step="0.5" value="{{ defaults.budget_usd }}"></label>
+                        <label><span data-i18n="workflow">流程</span>
                             <select id="workflow">
-                                <option value="general">General</option>
-                                <option value="agent_rl">Agent-RL</option>
+                                <option value="general" data-i18n="workflowGeneral">通用研究</option>
+                                <option value="agent_rl" data-i18n="workflowAgentRl">Agent-RL</option>
                             </select>
                         </label>
                     </div>
                 </details>
                 <div class="goal-actions">
                     <p id="goal-error" class="error" hidden></p>
-                    <button class="primary" id="launch" type="submit">Start</button>
+                    <button class="primary" id="launch" type="submit" data-i18n="start">开始研究</button>
                 </div>
             </form>
         </section>
@@ -53,23 +63,23 @@
 
         <section id="view-settings" class="view" hidden>
             <form id="settings-form" class="settings-form">
-                <label>Provider
+                <label><span data-i18n="provider">服务商</span>
                     <select id="provider"></select>
                 </label>
-                <label>Model
+                <label><span data-i18n="model">模型</span>
                     <input id="model" list="model-options" autocomplete="off">
                     <datalist id="model-options"></datalist>
                 </label>
-                <label id="base-url-field" hidden>Base URL
+                <label id="base-url-field" hidden><span data-i18n="baseUrl">接口地址</span>
                     <input id="base-url" type="url" placeholder="https://">
                 </label>
-                <label>API key
+                <label><span data-i18n="apiKey">API 密钥</span>
                     <input id="api-key" type="password" autocomplete="off" spellcheck="false">
                 </label>
                 <div class="settings-actions">
-                    <button class="primary" type="submit">Save</button>
-                    <button type="button" id="test-key">Test</button>
-                    <button type="button" id="clear-key">Clear</button>
+                    <button class="primary" type="submit" data-i18n="save">保存</button>
+                    <button type="button" id="test-key" data-i18n="test">测试</button>
+                    <button type="button" id="clear-key" data-i18n="clear">清除</button>
                 </div>
                 <p id="settings-status" class="status" hidden></p>
             </form>
@@ -79,8 +89,8 @@
             <div class="session-head">
                 <h1 id="session-goal"></h1>
                 <div class="session-actions">
-                    <button type="button" id="pause-run" hidden>Pause</button>
-                    <button type="button" id="resume-run" hidden>Resume</button>
+                    <button type="button" id="pause-run" hidden data-i18n="pause">暂停</button>
+                    <button type="button" id="resume-run" hidden data-i18n="resume">继续</button>
                     <button type="button" id="export-md">Markdown</button>
                     <button type="button" id="export-json">JSON</button>
                 </div>
@@ -88,9 +98,9 @@
             <ol id="stages" class="stages"></ol>
             <p id="session-error" class="error" hidden></p>
             <nav class="tabs">
-                <a href="#" data-tab="results" class="is-active">Results</a>
-                <a href="#" data-tab="literature">Literature</a>
-                <a href="#" data-tab="report">Report</a>
+                <a href="#" data-tab="results" class="is-active" data-i18n="results">结果</a>
+                <a href="#" data-tab="literature" data-i18n="literature">文献</a>
+                <a href="#" data-tab="report" data-i18n="report">报告</a>
             </nav>
 
             <div id="tab-results" class="tab-panel">
@@ -102,15 +112,15 @@
 
             <div id="tab-literature" class="tab-panel" hidden>
                 <div class="lit-toolbar">
-                    <input id="lit-search" type="search" placeholder="Search papers">
+                    <input id="lit-search" type="search" placeholder="搜索文献" data-i18n-placeholder="searchPapers">
                     <select id="lit-source">
-                        <option value="">All sources</option>
+                        <option value="" data-i18n="allSources">全部来源</option>
                         <option value="arxiv">arXiv</option>
                         <option value="pubmed">PubMed</option>
                         <option value="europe_pmc">Europe PMC</option>
                         <option value="semantic_scholar">Semantic Scholar</option>
-                        <option value="web">Web</option>
-                        <option value="citation">Cited</option>
+                        <option value="web" data-i18n="sourceWeb">网页</option>
+                        <option value="citation" data-i18n="sourceCited">已引用</option>
                     </select>
                 </div>
                 <div id="literature-list" class="literature-list"></div>

@@ -55,6 +55,7 @@ class NewSessionRequest(BaseModel):
     n_initial: int = Field(default=3, ge=1, le=10)
     wall_clock_seconds: int | None = Field(default=None, ge=300)
     workflow_mode: Literal["general", "agent_rl"] = "general"
+    language: Literal["zh", "en"] | None = None
 
     @field_validator("goal", "preferences")
     @classmethod
@@ -153,6 +154,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         try:
             prepared = await sup._create_session(
                 conn, payload.goal, payload.preferences or None, wall_clock, payload.workflow_mode,
+                language=payload.language,
             )
         finally:
             await conn.close()

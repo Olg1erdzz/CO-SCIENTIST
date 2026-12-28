@@ -5,6 +5,155 @@
     const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
     const defaults = JSON.parse($("#app-defaults").textContent || "{}");
     const STORE = "co-scientist-llm";
+    const LANG_STORE = "co-scientist-lang";
+
+    const I18N = {
+        zh: {
+            history: "历史",
+            settings: "设置",
+            goalPlaceholder: "你想研究什么？",
+            options: "选项",
+            preferencesPlaceholder: "约束或背景",
+            hypotheses: "假设数量",
+            minutes: "时长（分钟）",
+            budget: "预算",
+            workflow: "流程",
+            workflowGeneral: "通用研究",
+            workflowAgentRl: "Agent-RL",
+            start: "开始研究",
+            needKey: "请先在<a href=\"/settings\">设置</a>中添加 API 密钥。",
+            goalRequired: "请填写研究目标。",
+            requestFailed: "请求失败",
+            provider: "服务商",
+            model: "模型",
+            baseUrl: "接口地址",
+            apiKey: "API 密钥",
+            save: "保存",
+            test: "测试",
+            clear: "清除",
+            saved: "已保存",
+            cleared: "已清除",
+            testing: "测试中…",
+            connected: "已连接",
+            keyRejected: "API 密钥被拒绝。",
+            keyRequired: "请先填写 API 密钥。",
+            baseUrlRequired: "请填写该服务商的接口地址。",
+            savedInBrowser: "已保存在此浏览器",
+            usingServerKey: "使用服务器密钥",
+            pause: "暂停",
+            resume: "继续",
+            results: "结果",
+            literature: "文献",
+            report: "报告",
+            searchPapers: "搜索文献",
+            allSources: "全部来源",
+            sourceWeb: "网页",
+            sourceCited: "已引用",
+            open: "打开",
+            noAbstract: "暂无摘要。",
+            working: "研究进行中…",
+            noHypotheses: "还没有假设。",
+            searchingLiterature: "正在检索文献…",
+            noPapers: "还没有检索到文献。",
+            reportPending: "报告完成后会显示在这里。",
+            noReport: "还没有报告。",
+            noRuns: "还没有研究记录。",
+            review: "审阅",
+            novelty: "新颖性",
+            feasibility: "可行性",
+            grounding: "依据",
+            hypothesesCount: "个假设",
+            papersCount: "篇文献",
+            planning: "规划",
+            stageLiterature: "文献",
+            stageHypotheses: "假设",
+            stageReview: "审阅",
+            ranking: "排序",
+            stageReport: "报告",
+            status_running: "进行中",
+            status_paused: "已暂停",
+            status_done: "已完成",
+            status_failed: "失败",
+            status_aborted: "已中止",
+        },
+        en: {
+            history: "History",
+            settings: "Settings",
+            goalPlaceholder: "What do you want to investigate?",
+            options: "Options",
+            preferencesPlaceholder: "Constraints or context",
+            hypotheses: "Hypotheses",
+            minutes: "Minutes",
+            budget: "Budget",
+            workflow: "Workflow",
+            workflowGeneral: "General",
+            workflowAgentRl: "Agent-RL",
+            start: "Start",
+            needKey: "Add an API key in <a href=\"/settings\">Settings</a>.",
+            goalRequired: "Enter a research goal.",
+            requestFailed: "Request failed",
+            provider: "Provider",
+            model: "Model",
+            baseUrl: "Base URL",
+            apiKey: "API key",
+            save: "Save",
+            test: "Test",
+            clear: "Clear",
+            saved: "Saved",
+            cleared: "Cleared",
+            testing: "Testing…",
+            connected: "Connected",
+            keyRejected: "The API key was rejected.",
+            keyRequired: "Add an API key first.",
+            baseUrlRequired: "Add a base URL for this provider.",
+            savedInBrowser: "Saved in this browser",
+            usingServerKey: "Using server key",
+            pause: "Pause",
+            resume: "Resume",
+            results: "Results",
+            literature: "Literature",
+            report: "Report",
+            searchPapers: "Search papers",
+            allSources: "All sources",
+            sourceWeb: "Web",
+            sourceCited: "Cited",
+            open: "Open",
+            noAbstract: "No abstract available.",
+            working: "Working…",
+            noHypotheses: "No hypotheses yet.",
+            searchingLiterature: "Searching literature…",
+            noPapers: "No papers retrieved yet.",
+            reportPending: "The report will appear here.",
+            noReport: "No report yet.",
+            noRuns: "No research runs yet.",
+            review: "Review",
+            novelty: "Novelty",
+            feasibility: "Feasibility",
+            grounding: "Grounding",
+            hypothesesCount: "hypotheses",
+            papersCount: "papers",
+            planning: "Planning",
+            stageLiterature: "Literature",
+            stageHypotheses: "Hypotheses",
+            stageReview: "Review",
+            ranking: "Ranking",
+            stageReport: "Report",
+            status_running: "running",
+            status_paused: "paused",
+            status_done: "done",
+            status_failed: "failed",
+            status_aborted: "aborted",
+        },
+    };
+
+    const STAGE_KEYS = {
+        planning: "planning",
+        literature: "stageLiterature",
+        hypotheses: "stageHypotheses",
+        review: "stageReview",
+        ranking: "ranking",
+        report: "stageReport",
+    };
 
     const state = {
         catalog: null,
@@ -14,7 +163,46 @@
         source: null,
         tab: "results",
         poll: null,
+        lang: "zh",
     };
+
+    function currentLang() {
+        try {
+            return localStorage.getItem(LANG_STORE) === "en" ? "en" : "zh";
+        } catch {
+            return "zh";
+        }
+    }
+
+    function t(key) {
+        return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+    }
+
+    function localizeMessage(message) {
+        const map = {
+            "Add an API key in Settings": t("needKey").replace(/<[^>]+>/g, ""),
+            "The API key was rejected.": t("keyRejected"),
+            "Add an API key first.": t("keyRequired"),
+            "Add a base URL for this provider.": t("baseUrlRequired"),
+            "Connected": t("connected"),
+            "Request failed": t("requestFailed"),
+            "Research goal must not be blank": t("goalRequired"),
+        };
+        return map[message] || message;
+    }
+
+    function applyI18n() {
+        state.lang = currentLang();
+        document.documentElement.lang = state.lang === "en" ? "en" : "zh-CN";
+        for (const node of $$("[data-i18n]")) node.textContent = t(node.dataset.i18n);
+        for (const node of $$("[data-i18n-placeholder]")) node.setAttribute("placeholder", t(node.dataset.i18nPlaceholder));
+        for (const button of $$("[data-lang]")) {
+            const active = button.dataset.lang === state.lang;
+            button.classList.toggle("is-active", active);
+            button.setAttribute("aria-pressed", active ? "true" : "false");
+        }
+        if (state.catalog) fillSettingsForm();
+    }
 
     function settings() {
         try { return JSON.parse(localStorage.getItem(STORE) || "{}"); }
@@ -43,8 +231,8 @@
         let body = {};
         try { body = text ? JSON.parse(text) : {}; } catch { body = { detail: text }; }
         if (!response.ok) {
-            const detail = typeof body.detail === "string" ? body.detail : "Request failed";
-            const error = new Error(detail);
+            const detail = typeof body.detail === "string" ? body.detail : t("requestFailed");
+            const error = new Error(localizeMessage(detail));
             error.status = response.status;
             throw error;
         }
@@ -89,7 +277,7 @@
         $("#base-url").value = current.base_url || "";
         $("#base-url-field").hidden = !(meta?.needs_base_url || provider === "openai_compatible");
         $("#api-key").value = current.api_key || "";
-        $("#api-key").placeholder = current.api_key ? "Saved in this browser" : (meta?.server_key ? "Using server key" : "");
+        $("#api-key").placeholder = current.api_key ? t("savedInBrowser") : (meta?.server_key ? t("usingServerKey") : "");
     }
 
     function currentSettingsFromForm() {
@@ -106,7 +294,7 @@
         $("#goal-error").hidden = true;
         if (!settings().api_key && state.catalog && !state.catalog.server_ready) {
             $("#goal-error").hidden = false;
-            $("#goal-error").innerHTML = `Add an API key in <a href="/settings">Settings</a>.`;
+            $("#goal-error").innerHTML = t("needKey");
         }
     }
 
@@ -115,14 +303,14 @@
         const data = await api("/api/sessions");
         const root = $("#history-list");
         if (!data.sessions.length) {
-            root.innerHTML = `<p class="empty">No research runs yet.</p>`;
+            root.innerHTML = `<p class="empty">${t("noRuns")}</p>`;
             return;
         }
         root.innerHTML = data.sessions.map((session) => `
             <a class="history-item" href="/s/${session.id}">
                 <div>
                     <div>${escapeHtml(session.research_goal)}</div>
-                    <small>${escapeHtml(session.status)} · ${session.n_hyps || 0} hypotheses · ${session.n_papers || 0} papers</small>
+                    <small>${escapeHtml(t(`status_${session.status}`) || session.status)} · ${session.n_hyps || 0} ${t("hypothesesCount")} · ${session.n_papers || 0} ${t("papersCount")}</small>
                 </div>
                 <small>${formatTime(session.updated_at)}</small>
             </a>
@@ -162,7 +350,7 @@
         $("#pause-run").hidden = data.status !== "running";
         $("#resume-run").hidden = data.status !== "paused";
         $("#stages").innerHTML = data.stages.map((stage) =>
-            `<li data-state="${stage.state}">${stage.label}</li>`
+            `<li data-state="${stage.state}">${escapeHtml(t(STAGE_KEYS[stage.id] || stage.id))}</li>`
         ).join("");
         for (const link of $$("[data-tab]")) {
             link.classList.toggle("is-active", link.dataset.tab === state.tab);
@@ -188,7 +376,7 @@
         const detail = $("#hypothesis-detail");
         const items = state.workspace?.hypotheses || [];
         if (!items.length) {
-            list.innerHTML = `<p class="empty">${state.workspace?.status === "running" ? "Working…" : "No hypotheses yet."}</p>`;
+            list.innerHTML = `<p class="empty">${state.workspace?.status === "running" ? t("working") : t("noHypotheses")}</p>`;
             detail.innerHTML = "";
             return;
         }
@@ -205,13 +393,13 @@
             ${current.body_html ? "" : `<h2>${escapeHtml(current.title)}</h2>`}
             <p class="scores">
                 <span>Elo ${current.elo}</span>
-                ${score("Novelty", scores.novelty)}
-                ${score("Feasibility", scores.feasibility)}
-                ${score("Grounding", scores.correctness)}
+                ${score(t("novelty"), scores.novelty)}
+                ${score(t("feasibility"), scores.feasibility)}
+                ${score(t("grounding"), scores.correctness)}
             </p>
             <div>${current.body_html || `<p>${escapeHtml(current.summary)}</p>`}</div>
-            ${current.review_html ? `<h3>Review</h3>${current.review_html}` : ""}
-            ${current.citations?.length ? `<h3>Literature</h3><ul class="cite-list">${current.citations.map((paper) =>
+            ${current.review_html ? `<h3>${t("review")}</h3>${current.review_html}` : ""}
+            ${current.citations?.length ? `<h3>${t("literature")}</h3><ul class="cite-list">${current.citations.map((paper) =>
                 `<li><a href="${escapeAttr(paper.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(paper.title)}</a></li>`
             ).join("")}</ul>` : ""}
         `;
@@ -229,7 +417,7 @@
         if (source) papers = papers.filter((paper) => paper.source === source);
         const root = $("#literature-list");
         if (!papers.length) {
-            root.innerHTML = `<p class="empty">${state.workspace?.status === "running" ? "Searching literature…" : "No papers retrieved yet."}</p>`;
+            root.innerHTML = `<p class="empty">${state.workspace?.status === "running" ? t("searchingLiterature") : t("noPapers")}</p>`;
             return;
         }
         root.innerHTML = papers.map((paper) => `
@@ -238,9 +426,9 @@
                     <h2>${escapeHtml(paper.title)}</h2>
                 </button>
                 <small>${[paper.authors, paper.year, paper.venue || paper.source].filter(Boolean).map(escapeHtml).join(" · ")}</small>
-                <div class="abstract" hidden>${escapeHtml(paper.abstract || "No abstract available.")}</div>
+                <div class="abstract" hidden>${escapeHtml(paper.abstract || t("noAbstract"))}</div>
                 <div class="paper-actions">
-                    <a href="${escapeAttr(paper.url)}" target="_blank" rel="noopener noreferrer">Open</a>
+                    <a href="${escapeAttr(paper.url)}" target="_blank" rel="noopener noreferrer">${t("open")}</a>
                     ${paper.doi ? `<a href="https://doi.org/${escapeAttr(paper.doi)}" target="_blank" rel="noopener noreferrer">DOI</a>` : ""}
                 </div>
             </article>
@@ -250,7 +438,7 @@
     function paintReport() {
         const body = $("#report-body");
         if (state.workspace?.report_html) body.innerHTML = state.workspace.report_html;
-        else body.innerHTML = `<p class="empty">${state.workspace?.status === "running" ? "The report will appear here." : "No report yet."}</p>`;
+        else body.innerHTML = `<p class="empty">${state.workspace?.status === "running" ? t("reportPending") : t("noReport")}</p>`;
     }
 
     function connectEvents(sessionId) {
@@ -286,25 +474,36 @@
     function escapeAttr(value) { return escapeHtml(value); }
     function formatTime(value) {
         const date = new Date(value);
-        return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+        return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(state.lang === "en" ? "en" : "zh-CN");
     }
 
-    async function boot() {
-        await loadCatalog();
+    async function refreshCurrentView() {
         const current = route();
         if (current.name === "home") await renderHome();
         else if (current.name === "history") await renderHistory();
         else if (current.name === "settings") await renderSettings();
+        else if (state.workspace && state.sessionId === current.id) paintSession();
         else await renderSession(current.id, current.tab);
+    }
+
+    async function boot() {
+        applyI18n();
+        if (!state.catalog) await loadCatalog();
+        await refreshCurrentView();
     }
 
     $("#goal-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const error = $("#goal-error");
         error.hidden = true;
+        if (!$("#goal").value.trim()) {
+            error.hidden = false;
+            error.textContent = t("goalRequired");
+            return;
+        }
         if (!settings().api_key && state.catalog && !state.catalog.server_ready) {
             error.hidden = false;
-            error.innerHTML = `Add an API key in <a href="/settings">Settings</a>.`;
+            error.innerHTML = t("needKey");
             return;
         }
         const launch = $("#launch");
@@ -320,6 +519,7 @@
                     wall_clock_seconds: Math.max(300, Math.round(minutes * 60)),
                     budget_usd: Number($("#budget").value || defaults.budget_usd || 10),
                     workflow_mode: $("#workflow").value,
+                    language: state.lang,
                 }),
             });
             location.href = `/s/${body.session_id}`;
@@ -339,7 +539,7 @@
         const status = $("#settings-status");
         status.hidden = false;
         status.classList.remove("is-error");
-        status.textContent = "Saved";
+        status.textContent = t("saved");
     });
 
     $("#provider").addEventListener("change", () => {
@@ -353,12 +553,12 @@
         const status = $("#settings-status");
         status.hidden = false;
         status.classList.remove("is-error");
-        status.textContent = "Testing…";
+        status.textContent = t("testing");
         const draft = currentSettingsFromForm();
         saveSettings(draft);
         try {
             const result = await api("/api/llm/test", { method: "POST" });
-            status.textContent = result.detail || "Connected";
+            status.textContent = localizeMessage(result.detail || "Connected");
         } catch (err) {
             status.classList.add("is-error");
             status.textContent = err.message;
@@ -371,7 +571,7 @@
         $("#api-key").value = "";
         fillSettingsForm();
         $("#settings-status").hidden = false;
-        $("#settings-status").textContent = "Cleared";
+        $("#settings-status").textContent = t("cleared");
     });
 
     $("#hypothesis-list").addEventListener("click", (event) => {
@@ -412,6 +612,14 @@
     $("#export-json").addEventListener("click", () => {
         location.href = `/api/sessions/${state.sessionId}/export.json`;
     });
+
+    for (const button of $$("[data-lang]")) {
+        button.addEventListener("click", () => {
+            localStorage.setItem(LANG_STORE, button.dataset.lang === "en" ? "en" : "zh");
+            applyI18n();
+            refreshCurrentView().catch((err) => console.error(err));
+        });
+    }
 
     document.addEventListener("click", (event) => {
         const link = event.target.closest("a[href^='/']");

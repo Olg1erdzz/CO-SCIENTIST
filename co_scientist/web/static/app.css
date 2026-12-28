@@ -50,8 +50,18 @@ button { cursor: pointer; }
     font-size: 22px;
     letter-spacing: -0.02em;
 }
-.topnav { display: flex; gap: 20px; color: var(--muted); }
+.topnav { display: flex; gap: 20px; align-items: center; color: var(--muted); }
 .topnav a.is-active, .topnav a:hover { color: var(--ink); }
+.lang-toggle { display: flex; gap: 8px; }
+.lang-toggle button {
+    border: 0;
+    background: none;
+    padding: 8px 4px;
+    min-width: 36px;
+    min-height: 36px;
+    color: var(--muted);
+}
+.lang-toggle button.is-active, .lang-toggle button:hover { color: var(--ink); }
 
 .app { width: min(1120px, calc(100% - 40px)); margin: 0 auto; padding: 48px 0 80px; }
 
@@ -175,6 +185,7 @@ button { cursor: pointer; }
 @media (max-width: 860px) {
     .app { width: min(100% - 28px, 1120px); padding-top: 28px; }
     .topbar { padding: 16px 18px; }
+    .topnav { gap: 12px; }
     .goal-form > textarea { font-size: 22px; min-height: 150px; }
     .option-grid, .split, .lit-toolbar, .history-item { grid-template-columns: 1fr; }
     .session-head { flex-direction: column; }

@@ -17,7 +17,10 @@ def test_app_shell_has_core_screens(tmp_cfg) -> None:
 
     assert home.status_code == 200
     html = home.text
-    assert "What do you want to investigate?" in html
+    assert "你想研究什么" in html
+    assert "开始研究" in html
+    assert 'data-lang="zh"' in html
+    assert 'data-lang="en"' in html
     assert 'id="goal-form"' in html
     assert 'id="settings-form"' in html
     assert 'id="literature-list"' in html
