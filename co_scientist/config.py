@@ -449,6 +449,9 @@ def load_config(extra_path: Path | None = None) -> Config:
             merged = _deep_merge(merged, _read_toml(p))
 
     cfg = Config.model_validate(merged)
+    data_dir = os.environ.get("CO_SCIENTIST_DATA_DIR")
+    if data_dir:
+        cfg.storage.data_dir = data_dir
     if cfg.llm.provider == "nbu":
         from .config_nbu import configure_nbu
 

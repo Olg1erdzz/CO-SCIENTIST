@@ -169,8 +169,8 @@ def test_legacy_get_redirects_and_post_reuses_creation(tmp_cfg) -> None:
     with patch("co_scientist.agents.supervisor.Supervisor.run_session", run_session), TestClient(create_app(tmp_cfg)) as client:
         response = client.get("/sessions/new", follow_redirects=False)
         assert response.status_code == 303
-        assert response.headers["location"] == "/?mode=live&new=1"
+        assert response.headers["location"] == "/"
         response = client.post("/sessions/new", data=_payload(), follow_redirects=False)
         assert response.status_code == 303
-        assert response.headers["location"].startswith("/?mode=live&session_id=")
+        assert response.headers["location"].startswith("/s/")
     assert run_session.await_args.kwargs["n_initial"] == 4

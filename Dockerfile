@@ -8,13 +8,13 @@ WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY co_scientist ./co_scientist
+COPY config ./config
 
 RUN pip install .
 
-# Keep dependency installation cached when only runtime model settings change.
-COPY config ./config
+RUN mkdir -p /app/data
 
 EXPOSE 7878
 
 ENTRYPOINT ["python", "-m", "co_scientist.cli"]
-CMD ["--config", "/app/deploy/co-scientist.toml", "serve", "--host", "0.0.0.0", "--port", "7878"]
+CMD ["serve", "--host", "0.0.0.0", "--port", "7878"]

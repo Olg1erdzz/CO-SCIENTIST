@@ -17,6 +17,9 @@ async def tmp_cfg(tmp_path: Path) -> Config:
         run=RunCfg(),
         storage=StorageCfg(data_dir=str(tmp_path)),
     )
+    # Session creation in tests uses the server-side fallback key so unit
+    # tests do not need to thread BYOK headers through every request.
+    cfg.secrets.OPENROUTER_API_KEY = "test-server-key"
     (tmp_path / "artifacts").mkdir(parents=True, exist_ok=True)
     (tmp_path / "vectors").mkdir(parents=True, exist_ok=True)
     (tmp_path / "logs").mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light">
+    <title>Co-Scientist</title>
+    <link rel="icon" href="data:,">
+    <link rel="preload" href="{{ url_for('static', path='fonts/inter-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="{{ url_for('static', path='fonts/newsreader-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}">
+    <script id="app-defaults" type="application/json">{{ defaults | tojson }}</script>
+    <script src="{{ url_for('static', path='app.js') }}" defer></script>
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="/">Co-Scientist</a>
+        <nav class="topnav">
+            <a href="/history" data-nav="history">History</a>
+            <a href="/settings" data-nav="settings">Settings</a>
+        </nav>
+    </header>
+
+    <main id="app" class="app">
+        <section id="view-home" class="view" hidden>
+            <form id="goal-form" class="goal-form">
+                <textarea id="goal" name="goal" rows="5" maxlength="20000" required placeholder="What do you want to investigate?"></textarea>
+                <details class="optional">
+                    <summary>Options</summary>
+                    <textarea id="preferences" name="preferences" rows="3" maxlength="20000" placeholder="Constraints or context"></textarea>
+                    <div class="option-grid">
+                        <label>Hypotheses <input id="n-initial" type="number" min="1" max="10" value="{{ defaults.n_initial }}"></label>
+                        <label>Minutes <input id="minutes" type="number" min="5" value="{{ (defaults.wall_clock_seconds / 60)|int }}"></label>
+                        <label>Budget <input id="budget" type="number" min="1" step="0.5" value="{{ defaults.budget_usd }}"></label>
+                        <label>Workflow
+                            <select id="workflow">
+                                <option value="general">General</option>
+                                <option value="agent_rl">Agent-RL</option>
+                            </select>
+                        </label>
+                    </div>
+                </details>
+                <div class="goal-actions">
+                    <p id="goal-error" class="error" hidden></p>
+                    <button class="primary" id="launch" type="submit">Start</button>
+                </div>
+            </form>
+        </section>
+
+        <section id="view-history" class="view" hidden>
+            <div id="history-list" class="history-list"></div>
+        </section>
+
+        <section id="view-settings" class="view" hidden>
+            <form id="settings-form" class="settings-form">
+                <label>Provider
+                    <select id="provider"></select>
+                </label>
+                <label>Model
+                    <input id="model" list="model-options" autocomplete="off">
+                    <datalist id="model-options"></datalist>
+                </label>
+                <label id="base-url-field" hidden>Base URL
+                    <input id="base-url" type="url" placeholder="https://">
+                </label>
+                <label>API key
+                    <input id="api-key" type="password" autocomplete="off" spellcheck="false">
+                </label>
+                <div class="settings-actions">
+                    <button class="primary" type="submit">Save</button>
+                    <button type="button" id="test-key">Test</button>
+                    <button type="button" id="clear-key">Clear</button>
+                </div>
+                <p id="settings-status" class="status" hidden></p>
+            </form>
+        </section>
+
+        <section id="view-session" class="view" hidden>
+            <div class="session-head">
+                <h1 id="session-goal"></h1>
+                <div class="session-actions">
+                    <button type="button" id="pause-run" hidden>Pause</button>
+                    <button type="button" id="resume-run" hidden>Resume</button>
+                    <button type="button" id="export-md">Markdown</button>
+                    <button type="button" id="export-json">JSON</button>
+                </div>
+            </div>
+            <ol id="stages" class="stages"></ol>
+            <p id="session-error" class="error" hidden></p>
+            <nav class="tabs">
+                <a href="#" data-tab="results" class="is-active">Results</a>
+                <a href="#" data-tab="literature">Literature</a>
+                <a href="#" data-tab="report">Report</a>
+            </nav>
+
+            <div id="tab-results" class="tab-panel">
+                <div class="split">
+                    <div id="hypothesis-list" class="hypothesis-list"></div>
+                    <article id="hypothesis-detail" class="hypothesis-detail"></article>
+                </div>
+            </div>
+
+            <div id="tab-literature" class="tab-panel" hidden>
+                <div class="lit-toolbar">
+                    <input id="lit-search" type="search" placeholder="Search papers">
+                    <select id="lit-source">
+                        <option value="">All sources</option>
+                        <option value="arxiv">arXiv</option>
+                        <option value="pubmed">PubMed</option>
+                        <option value="europe_pmc">Europe PMC</option>
+                        <option value="semantic_scholar">Semantic Scholar</option>
+                        <option value="web">Web</option>
+                        <option value="citation">Cited</option>
+                    </select>
+                </div>
+                <div id="literature-list" class="literature-list"></div>
+            </div>
+
+            <div id="tab-report" class="tab-panel" hidden>
+                <article id="report-body" class="report-body"></article>
+            </div>
+        </section>
+    </main>
+</body>
+</html>

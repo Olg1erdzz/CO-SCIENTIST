@@ -52,7 +52,7 @@ class GenerationAgent(BaseAgent):
         # 1. Render the prompt and run the tool loop with `record_hypothesis` available.
         articles_block = (
             "You will gather literature using the available tools (web_search, "
-            "pubmed_search, arxiv_search, europe_pmc_search, web_fetch). Pull "
+            "pubmed_search, arxiv_search, europe_pmc_search, semantic_scholar_search, web_fetch). Pull "
             "abstracts for the most relevant items, then synthesize. After you "
             "have surveyed the literature, call `record_hypothesis` exactly once "
             "with your proposed hypothesis.\n\n"
@@ -181,6 +181,9 @@ class GenerationAgent(BaseAgent):
             for c in record.get("citations", [])
             if isinstance(c, dict) and c.get("url")
         ]
+        from ..storage.literature_harvest import harvest_citations
+
+        await harvest_citations(self.deps.cfg, session_id, record.get("citations") or [])
 
         # Step 1: embed + near-neighbour check (does NOT mutate FAISS).
         try:
